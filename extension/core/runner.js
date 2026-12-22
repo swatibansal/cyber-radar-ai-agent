@@ -3,7 +3,8 @@
 // message history. One run at a time (lease); terminal status is always saved.
 //
 // deps:
-//   createClient(provider) -> Promise<{ client, secrets }>   (secrets are redacted from traces)
+//   createClient(provider) -> Promise<{ client, secrets, fallback? }>   (secrets are redacted from traces;
+//                             fallback() builds a client for the provider's recommended model)
 //   fetcherFor(now) -> source fetcher (live adapters or demo scenario)
 //   enrich(cveId) -> NVD record or null
 //   onFinished(runId) -> optional hook (persist + deliver notifications)
@@ -11,6 +12,9 @@ import { runAgent } from './agent.js';
 import { createToolRegistry, createSessionContext } from './tools.js';
 import { LlmError } from './llm.js';
 import { refreshSources } from './sources/ingest.js';
+
+// Provider failures worth switching models for: overload, rate limit, no reply in time.
+const BUSY = /\b(503|529|overloaded|high demand|RATE_LIMITED|TIMEOUT)\b/i;
 
 export function createRunner({ store, config, deps, clock = () => new Date() }) {
   const running = new Map();
@@ -48,9 +52,12 @@ export function createRunner({ store, config, deps, clock = () => new Date() }) 
       const settings = store.getSettings();
       const provider = config.mockMode ? 'mock' : ((await deps.resolveProvider?.()) ?? settings.llmProvider ?? null);
       let client;
+      let fallback = null;
+      let usedFallback = false;
       try {
         const made = await deps.createClient(provider);
         client = made.client;
+        fallback = made.fallback ?? null;
         secrets = [...secrets, ...(made.secrets ?? [])];
       } catch (err) {
         const msg = err instanceof LlmError || err?.code === 'LOCKED' ? err.message : 'LLM client could not be created';
@@ -79,6 +86,16 @@ export function createRunner({ store, config, deps, clock = () => new Date() }) 
           sessionBudgetMs: config.limits.sessionBudgetMs, signal: runSignal, secrets });
         results.push(result);
         for (const k of Object.keys(usage)) usage[k] += result.usage[k] ?? 0;
+        // A busy or unresponsive model: switch once to the provider's recommended
+        // model (chosen when the key was saved) and try again. Then stop and keep the backlog.
+        if (result.status === 'failed' && fallback && !usedFallback && BUSY.test(result.detail ?? '')) {
+          usedFallback = true;
+          const from = client.model;
+          client = fallback();
+          trace('llm_fallback', { from, to: client.model, reason: result.detail });
+          results.pop(); // the failed attempt is in the trace; it should not decide the run's status
+          continue;
+        }
         if (result.status === 'failed' || context.verified.size === 0) break; // no progress: stop, keep backlog
       }
 
@@ -94,10 +111,10 @@ export function createRunner({ store, config, deps, clock = () => new Date() }) 
       const finalText = results.map((r) => r.finalText).filter(Boolean).at(-1) ?? null;
       // Say *why* in plain words: the LLM error and each degraded source.
       const llmProblem = results.map((r) => r.detail).filter(Boolean).at(-1);
-      const busy = /\b(503|529|overloaded|high demand|RATE_LIMITED)\b/i.test(llmProblem ?? '');
+      const busy = BUSY.test(llmProblem ?? '');
       const degraded = coverage.sources.filter((x) => !['healthy', 'disabled'].includes(x.status)).map((x) => `${x.sourceId} (${x.error ?? x.status})`);
       const details = [
-        llmProblem && `AI provider: ${llmProblem}${busy ? ' — the model is busy; the next check retries, or choose another model in Settings' : ''}`,
+        llmProblem && `AI provider (${provider}/${client?.model ?? 'unknown'}${usedFallback ? ', after trying the fallback model too' : ''}): ${llmProblem}${busy ? ' — the model is busy; the next check retries, or choose another model in Settings' : ''}`,
         degraded.length && `Degraded sources: ${degraded.join('; ')}`,
         backlog && `${backlog} candidate(s) kept for the next check`,
       ].filter(Boolean).join('. ');

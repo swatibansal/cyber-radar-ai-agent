@@ -136,7 +136,7 @@ export function createApiRouter(ctx) {
       // Keep a still-valid model, else pick a sensible default the user can change.
       const current = await ctx.keystore.getModel(provider);
       const model = body.model ?? (models.includes(current) ? current : pickDefaultModel(provider, models));
-      try { await ctx.keystore.saveKey(provider, apiKey, model); }
+      try { await ctx.keystore.saveKey(provider, apiKey, model, { fallbackModel: pickDefaultModel(provider, models) }); }
       catch (e) { return keystoreFailure(e) ?? err(500, 'Could not store the key.'); }
       await autoSelect(provider);
       return ok({ provider: (await providers()).list.find((p) => p.id === provider), models, selected: await ctx.getProvider() });

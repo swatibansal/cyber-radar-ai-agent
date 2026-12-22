@@ -107,13 +107,21 @@ export function createKeystore({ kv, session, crypto = globalThis.crypto }) {
       return { mode: state.mode, locked, providers };
     },
 
-    saveKey: (provider, apiKey, model = null) => serial(async () => {
+    saveKey: (provider, apiKey, model = null, { fallbackModel = null } = {}) => serial(async () => {
       const key = String(apiKey ?? '').trim();
       if (!KEY_FORMAT.test(key)) throw new KeystoreError('INVALID_KEY', 'That does not look like an API key (16–300 printable characters, no spaces).');
       const state = await loadState();
       const aes = await activeKey(state);
       const prev = state.providers[provider] ?? {};
-      state.providers[provider] = { secret: await encrypt(aes, key, provider), keyHint: `…${key.slice(-4)}`, model: model ?? prev.model ?? null, savedAt: new Date().toISOString() };
+      state.providers[provider] = { secret: await encrypt(aes, key, provider), keyHint: `…${key.slice(-4)}`, model: model ?? prev.model ?? null,
+        fallbackModel: fallbackModel ?? prev.fallbackModel ?? null, savedAt: new Date().toISOString() };
+      await saveState(state);
+    }),
+
+    setFallbackModel: (provider, model) => serial(async () => {
+      const state = await loadState();
+      if (!state.providers[provider]?.secret) return;
+      state.providers[provider].fallbackModel = model;
       await saveState(state);
     }),
 
@@ -133,6 +141,8 @@ export function createKeystore({ kv, session, crypto = globalThis.crypto }) {
     },
 
     async getModel(provider) { return (await loadState()).providers[provider]?.model ?? null; },
+    // The provider's recommended model, used once when the chosen one is busy.
+    async getFallbackModel(provider) { return (await loadState()).providers[provider]?.fallbackModel ?? null; },
 
     removeKey: (provider) => serial(async () => {
       const state = await loadState();

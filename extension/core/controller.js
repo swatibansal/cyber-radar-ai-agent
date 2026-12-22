@@ -7,7 +7,7 @@ import { createConfig } from './config.js';
 import { createRunner } from './runner.js';
 import { createApiRouter } from './api.js';
 import { createKeystore } from './keystore.js';
-import { createLlmClient, createMockClient, LlmError, PROVIDER_ORIGINS, PROVIDER_LABELS, providerStatus, listModels } from './llm.js';
+import { createLlmClient, createMockClient, LlmError, PROVIDER_ORIGINS, PROVIDER_LABELS, providerStatus, listModels, pickDefaultModel } from './llm.js';
 import { scenarioFetcher, liveFetcher } from './sources/ingest.js';
 import { createHttp } from './sources/http.js';
 import { lookupCve } from './sources/adapters/nist-nvd.js';
@@ -61,7 +61,14 @@ export async function createController({ chrome, kv, session, sqlOptions = {}, f
             if (!(await hasHostPermission(PROVIDER_ORIGINS[provider]))) throw new LlmError('NOT_CONFIGURED', `Allow access to ${PROVIDER_ORIGINS[provider]} in Settings.`);
             const apiKey = await keystore.getKey(provider); // throws LOCKED in passphrase mode
             const model = await keystore.getModel(provider);
-            return { client: createLlmClient(provider, { apiKey, model, config, fetchImpl }), secrets: apiKey ? [apiKey] : [] };
+            let fallbackModel = await keystore.getFallbackModel(provider);
+            if (!fallbackModel) { // keys saved before fallbacks existed: fill in once from the live model list
+              try { fallbackModel = pickDefaultModel(provider, await listModels(provider, apiKey, { fetchImpl })); await keystore.setFallbackModel(provider, fallbackModel); }
+              catch { fallbackModel = null; }
+            }
+            const make = (m) => createLlmClient(provider, { apiKey, model: m, config, fetchImpl });
+            return { client: make(model), secrets: apiKey ? [apiKey] : [],
+              fallback: fallbackModel && fallbackModel !== model ? () => make(fallbackModel) : null };
           },
           fetcherFor: () => liveFetcher({ http, options: {}, isKnownFor }),
           enrich: (cveId) => lookupCve(cveId, { http }),

@@ -43,7 +43,7 @@ your computer account can use the extension as you. Passphrase mode raises that 
 
 ```bash
 npm install        # dev tooling only (sql.js for tests and vendoring)
-npm test           # 109 offline tests; run the real core in Node with the same sql.js build
+npm test           # 111 offline tests; run the real core in Node with the same sql.js build
 npm run run:cli -- --scenario campaign            # print a demo run's trace
 npm run smoke                                     # live check of every enabled source (internet)
 npm run e2e -- --provider google                  # real LLM end to end (costs tokens)

@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const pretty = (v) => el('pre', { text: typeof v === 'string' ? v : JSON.stringify(v, null, 2) });
-const LABEL = { ingest: 'Source prefetch', session_start: 'Agent session start', llm_request: 'LLM request', llm_response: 'LLM response', llm_error: 'LLM error',
+const LABEL = { ingest: 'Source prefetch', session_start: 'Agent session start', llm_request: 'LLM request', llm_response: 'LLM response', llm_error: 'LLM error', llm_fallback: 'Switched to fallback model',
   tool_call: 'Tool call', tool_result: 'Tool result', decision_summary: 'Decision summary', run_summary: 'Run result' };
 
 function headline(e) {

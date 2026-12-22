@@ -20,7 +20,7 @@ service worker. Users bring their own Gemini, Claude or OpenAI key. See CLAUDE.m
 
 ## Tests
 
-`npm test` → **109 passing, 0 failing** (offline; ~10 s; uses the same vendored sql.js build as the extension).
+`npm test` → **111 passing, 0 failing** (offline; ~10 s; uses the same vendored sql.js build as the extension).
 
 | File | Covers |
 |---|---|
@@ -103,6 +103,7 @@ The user's live run ended `MAX_STEPS_EXCEEDED` with 39 candidates untouched, and
 - **Agent paging loop:** the fetch tool's description said "call again while hasMore is true", so the model fetched 10 batches and verified none. Now the server withholds the next batch until every candidate in the current one is verified; the description and prompt say verify, then continue. `maxSessionsPerRun` went from 3 to 5. Result on the same backlog: 32 of 39 settled in one run, about 10 per session.
 - **Run status:** a provider error (for example the Gemini free-tier rate limit) after productive sessions is now `incomplete`, not `failed`.
 - **Android:** with a browser User-Agent, source.android.com redirects to a Google sign-in flow on accounts.google.com, which an extension fetch can't follow. The adapter now requests `auto_signin=false` (the URL that flow ends at). All 14 sources were re-checked with browser-like headers: no cross-host redirects remain.
+- **Fallback model (second live run, `TIMEOUT` after 25 s × 3 on the saved model):** when the chosen model is overloaded, rate limited or silent, the run switches once to the provider's recommended model (stored when the key is saved; filled in once for older keys) and continues. The failure summary now names the provider and model. A page-flow test drives every popup/settings/trace/alerts message and route against the simulated controller.
 - **Cost note:** the first live run works through the 7-day baseline backlog (about 100k tokens on Gemini flash-lite); later runs only see new items.
 
 ## Known limitations

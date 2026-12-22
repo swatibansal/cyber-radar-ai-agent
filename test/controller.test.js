@@ -244,3 +244,100 @@ test('manifest: MV3 module worker, minimal permissions, providers optional, stri
     assert.ok(!/<script[^>]+src=["']https?:/i.test(src));
   }
 });
+
+// Every message type and route the popup, settings, trace and alerts pages send,
+// in the order a user would click through them, with the response shapes the
+// pages read. Demo mode: no network.
+test('page flows: every popup/settings/trace/alerts call is answered with the fields the pages read', async () => {
+  const { c, api } = await boot();
+  const msg = (type, extra = {}) => c.handleMessage({ type, ...extra });
+  const has = (obj, keys, where) => { for (const k of keys) assert.ok(k in obj, `${where} lacks ${k}`); };
+
+  // popup: initial render
+  let status = (await api('GET', '/api/status')).data;
+  has(status, ['mode', 'settings', 'activeRunId', 'lastRun', 'latestAlert', 'unread', 'providers', 'keystore', 'lastScheduledRun', 'storageError'], 'status');
+  has(status.settings, ['monitoringEnabled', 'notifications', 'audiences', 'llmProvider', 'scheduleMinutes'], 'settings');
+  assert.equal(status.providers.length, 3);
+  has(status.providers[0], ['id', 'label', 'configured', 'model', 'keyHint'], 'provider');
+  let info = await msg('scheduleInfo');
+  has(info, ['enabled', 'scheduledTime', 'periodInMinutes', 'scheduleMinutes', 'testUntil', 'log'], 'scheduleInfo');
+
+  // popup: Run check now, then the result the popup polls for
+  const started = await msg('runNow');
+  assert.ok(started.runId && !started.error);
+  assert.equal((await msg('runNow')).alreadyRunning, true, 'second click joins the active run');
+  await settle(c);
+  status = (await api('GET', '/api/status')).data;
+  assert.equal(status.lastRun.status, 'completed');
+  has(status.lastRun, ['id', 'trigger', 'summary', 'coverage', 'usage', 'llmCalls', 'finishedAt'], 'lastRun');
+  assert.ok(Array.isArray(status.lastRun.coverage.sources));
+  has(status.latestAlert, ['id', 'title', 'createdAt', 'deliveryStatus'], 'latestAlert');
+  assert.equal(status.unread, 1);
+
+  // popup: monitoring toggle
+  assert.equal((await api('PATCH', '/api/settings', { monitoringEnabled: false })).status, 200);
+  assert.equal((await msg('scheduleChanged')).enabled, false);
+  assert.equal((await api('PATCH', '/api/settings', { monitoringEnabled: true })).status, 200);
+
+  // trace page
+  const runs = (await api('GET', '/api/runs')).data.runs;
+  has(runs[0], ['id', 'status', 'trigger', 'startedAt'], 'runs[0]');
+  const detail = (await api('GET', `/api/runs/${runs[0].id}`)).data;
+  has(detail, ['run', 'trace'], 'run detail');
+  for (const e of detail.trace) has(e, ['seq', 'type', 'elapsed_ms', 'data'], 'trace event');
+  const kinds = new Set(detail.trace.map((e) => e.type));
+  for (const k of ['ingest', 'llm_request', 'llm_response', 'tool_call', 'tool_result', 'decision_summary', 'run_summary']) assert.ok(kinds.has(k), k);
+  assert.equal((await api('GET', '/api/runs/nope')).status, 404);
+
+  // alerts page: detail, read, history, review queue
+  const alerts = (await api('GET', '/api/alerts')).data.alerts;
+  const a = (await api('GET', `/api/alerts/${alerts[0].id}`)).data.alert;
+  has(a, ['id', 'incidentId', 'revision', 'title', 'message', 'details', 'deliveryStatus'], 'alert');
+  has(a.details, ['policyPath', 'reasonCodes', 'mitigation', 'sourceUrls'], 'alert.details');
+  assert.equal((await api('POST', `/api/alerts/${alerts[0].id}/read`)).status, 200);
+  assert.equal((await api('GET', '/api/status')).data.unread, 0);
+  assert.equal((await api('GET', '/api/alerts/missing')).status, 404);
+  const review = (await api('GET', '/api/review')).data;
+  assert.ok(Array.isArray(review.incidents));
+  assert.equal((await api('POST', '/api/review/CVE-2099-12345', { action: 'dismiss' })).status, 409, 'not awaiting review');
+
+  // settings page: scheduler test mode and the manual scheduled trigger
+  info = await msg('startScheduleTest', { minutes: 10 });
+  assert.ok(info.testUntil > Date.now() && info.periodInMinutes === 1);
+  info = await msg('triggerScheduledNow');
+  assert.equal(info.log[0].source, 'manual-test');
+  await settle(c);
+  info = await msg('stopScheduleTest');
+  assert.equal(info.testUntil, null);
+  assert.equal(info.periodInMinutes, 240);
+  assert.equal((await msg('testNotification')).ok, true);
+
+  // settings page: notifications, audiences, interval, mode
+  assert.equal((await api('PATCH', '/api/settings', { notifications: 'off' })).status, 200);
+  assert.equal((await api('PATCH', '/api/settings', { audiences: ['consumer', 'cloud'] })).status, 200);
+  assert.equal((await api('PATCH', '/api/settings', { scheduleMinutes: 120 })).status, 200);
+  assert.equal((await msg('scheduleChanged')).periodInMinutes, 120);
+  assert.equal((await api('PATCH', '/api/settings', { scheduleMinutes: 45 })).status, 400);
+
+  // settings page: provider cards without a key
+  assert.equal((await api('GET', '/api/credentials/google/models')).status, 409);
+  assert.equal((await api('PATCH', '/api/credentials/google', { model: 'x' })).status, 409);
+  assert.equal((await api('DELETE', '/api/credentials/google')).status, 200);
+  // key protection, with no keys yet
+  assert.equal((await api('POST', '/api/keystore/passphrase', { passphrase: 'short' })).status, 400);
+  assert.equal((await api('POST', '/api/keystore/passphrase', { passphrase: 'a long enough passphrase' })).status, 200);
+  assert.equal((await api('POST', '/api/keystore/lock')).status, 200);
+  assert.equal((await api('GET', '/api/status')).data.keystore.locked, true);
+  assert.equal((await api('POST', '/api/keystore/unlock', { passphrase: 'wrong one entirely' })).status, 400);
+  assert.equal((await api('POST', '/api/keystore/unlock', { passphrase: 'a long enough passphrase' })).status, 200);
+  assert.equal((await api('DELETE', '/api/keystore/passphrase', { passphrase: 'a long enough passphrase' })).status, 200);
+  // mode switch is refused while a check runs, allowed after
+  const r = await msg('runNow');
+  assert.ok(r.runId);
+  assert.equal((await api('POST', '/api/mode', { mode: 'live' })).status, 409);
+  await settle(c);
+  assert.equal((await api('POST', '/api/mode', { mode: 'live' })).status, 200);
+  assert.equal((await api('GET', '/api/status')).data.mode, 'live');
+  assert.equal((await api('GET', '/api/alerts')).data.alerts.length, 0, 'live data is separate');
+  assert.deepEqual(await msg('nonsense'), { error: 'Unknown message' });
+});

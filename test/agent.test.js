@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeEnv, spyClient, toolCall, assistantCalls, assistantText, lastToolResults } from './helpers.js';
-import { createScriptedClient, LlmError } from '../extension/core/llm.js';
+import { makeEnv, spyClient, toolCall, assistantCalls, assistantText, lastToolResults, NOW, loadScenario } from './helpers.js';
+import { createRunner } from '../extension/core/runner.js';
+import { scenarioFetcher } from '../extension/core/sources/ingest.js';
+import { createScriptedClient, createMockClient, LlmError } from '../extension/core/llm.js';
 
 test('canonical critical fixture: 5 LLM calls, all four tools, full-history replay, matching call IDs', async () => {
   const env = await makeEnv({ scenario: 'critical' });
@@ -113,7 +115,7 @@ test('provider failure produces a failed terminal status without losing candidat
   const { run, trace } = await env.run();
   assert.equal(run.status, 'failed');
   assert.ok(trace.some((e) => e.type === 'llm_error' && e.data.code === 'RATE_LIMITED'));
-  assert.match(run.summary, /AI provider: RATE_LIMITED: slow down — the model is busy/);
+  assert.match(run.summary, /AI provider \(mock\/scripted\): RATE_LIMITED: slow down — the model is busy/);
   assert.equal(env.store.getIncident('CVE-2099-12345').state, 'pending');
 });
 
@@ -193,4 +195,22 @@ test('a candidate offered in one session is not re-offered to the next session o
   assert.equal(run.status, 'completed');
   const second = await env.run();
   assert.ok(second.run.llm_calls <= 2, `nothing new to process (${second.run.llm_calls} calls)`);
+});
+
+test('a busy model is swapped once for the fallback model, and the run continues', async () => {
+  const busy = createScriptedClient([new LlmError('PROVIDER_ERROR', 'LLM provider error (HTTP 503): high demand', { status: 503 })]);
+  busy.model = 'gemini-busy';
+  const good = createMockClient();
+  good.model = 'gemini-fallback';
+  const env = await makeEnv({ scenario: 'critical', client: busy });
+  env.runner = createRunner({ store: env.store, config: env.config, clock: () => new Date(NOW), deps: {
+    createClient: async () => ({ client: busy, secrets: [], fallback: () => good }), fetcherFor: (now) => scenarioFetcher(loadScenario('critical'), now), enrich: null } });
+  const { runId } = env.runner.startRun({ trigger: 'manual' });
+  await env.runner.wait(runId);
+  const run = env.store.getRun(runId);
+  const trace = env.store.getTrace(runId);
+  const sw = trace.find((e) => e.type === 'llm_fallback');
+  assert.deepEqual([sw.data.from, sw.data.to], ['gemini-busy', 'gemini-fallback']);
+  assert.equal(run.status, 'completed');
+  assert.equal(env.store.listAlerts().length, 1);
 });
