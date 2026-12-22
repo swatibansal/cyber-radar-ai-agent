@@ -80,3 +80,18 @@ test('removing a key deletes its ciphertext', async () => {
   assert.equal(await ks.getKey('anthropic'), null);
   assert.equal(kv.raw.get('keystore').providers.anthropic, undefined);
 });
+
+test('changing the passphrase requires the current one; concurrent saves are not lost', async () => {
+  const { kv, ks } = make();
+  await ks.saveKey('google', KEY, 'm');
+  await ks.enablePassphrase('correct horse battery');
+  await assert.rejects(ks.enablePassphrase('a brand new passphrase'), (e) => e.code === 'BAD_PASSPHRASE');
+  await assert.rejects(ks.enablePassphrase('a brand new passphrase', 'wrong passphrase!!'), (e) => e.code === 'BAD_PASSPHRASE');
+  // A key saved while the (slow) re-encryption runs must survive it.
+  const KEY2 = 'sk-ant-test-0123456789abcdef';
+  await Promise.all([ks.enablePassphrase('a brand new passphrase', 'correct horse battery'), ks.saveKey('anthropic', KEY2, 'claude-x')]);
+  const fresh = createKeystore({ kv, session: memorySession() });
+  await fresh.unlock('a brand new passphrase');
+  assert.equal(await fresh.getKey('google'), KEY);
+  assert.equal(await fresh.getKey('anthropic'), KEY2);
+});

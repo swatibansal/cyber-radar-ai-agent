@@ -1,6 +1,6 @@
 # Progress — Cyber Radar (Cybersecurity Intelligence Agent)
 
-Last updated: 2026-12-22. Read this with `CLAUDE.md` at the start of each session.
+Last updated: 2026-12-21 (v0.3.0 review pass). Read this with `CLAUDE.md` at the start of each session.
 
 ## Current architecture (2026-12-22): standalone BYOK Chrome extension
 
@@ -15,11 +15,12 @@ service worker. Users bring their own Gemini, Claude or OpenAI key. See CLAUDE.m
 | Streaming fetch adapters (OpenAI, Claude, Gemini) | Done; **Gemini verified live end to end** (`npm run e2e -- --provider google`: all 5 scenarios pass, 31 calls) |
 | BYOK key storage (AES-GCM device key or PBKDF2 passphrase, optional host permissions) | Done; tested |
 | Settings / popup / trace / alerts UI | Done; **not yet loaded in real Chrome** |
-| Live sources | 14/14 enabled pass `npm run smoke` (NSA disabled) |
+| Live sources | 14/14 enabled pass `npm run smoke` (NSA disabled), re-run after the v0.3.0 parser fixes |
+| Public-release prep (v0.3.0) | LICENSE (MIT), in-extension privacy page, first-install welcome, `npm run package` (validated zip) — see "Review pass" below |
 
 ## Tests
 
-`npm test` → **98 passing, 0 failing** (offline; ~10 s; uses the same vendored sql.js build as the extension).
+`npm test` → **108 passing, 0 failing** (offline; ~10 s; uses the same vendored sql.js build as the extension).
 
 | File | Covers |
 |---|---|
@@ -39,7 +40,8 @@ service worker. Users bring their own Gemini, Claude or OpenAI key. See CLAUDE.m
 |---|---|---|---|
 | 2026-12-21 | Gemini `gemini-3.5-flash-lite` | old backend + SDK | all 5 scenarios passed |
 | 2026-12-22 | Gemini `gemini-3.5-flash-lite` | **standalone core: BYOK keystore + streaming fetch** | **all 5 scenarios passed**; key validated (42 models), never stored in plaintext, never in a trace; ~36k input / ~1k output tokens |
-| — | Claude, OpenAI | — | not run yet (no keys configured) |
+| 2026-12-21 | Gemini `gemini-3.5-flash-lite` | v0.3.0 after review fixes | all 5 scenarios passed (campaign needed the new pre-stream timeout retry once; 2 parallel tool calls handled) |
+| — | Claude, OpenAI | — | not run yet (no keys configured). The Claude request uses `output_config.effort`, `eager_input_streaming` and the server-side fallback beta: **run e2e before relying on Claude** |
 
 ## Source coverage
 
@@ -83,12 +85,25 @@ smoke check (`npm run smoke`). Live smoke: 2026-12-22 (re-run after the standalo
 - Material revision increments only after an incident was processed; evidence
   that arrives before processing refines the pending revision.
 
+## Review pass (2026-12-21, v0.3.0)
+
+Three parallel code reviews, then fixes with regression tests:
+
+- **Agent/runner:** an eligible incident that wasn't sent (e.g. notifications off) stayed in the inbox and was re-verified in every session and run, which cost tokens and starved new work. Now it isn't re-offered within a run, and with notifications off it is recorded as `high`. `ctx.queued` is updated only after COMMIT. A ROLLBACK error no longer masks the original. Duplicate tool-call IDs are made unique without colliding. There's an in-memory run guard on top of the lease, and post-run delivery errors are caught.
+- **Persistence:** a delivery claim is flushed to IndexedDB *before* the notification is shown, so a restart can't re-show it. Failed saves are surfaced as `storageError` in status and in the popup. Trace retention is "older than 30 days OR beyond 20 runs" (previously AND). Old run rows and evidence not backing an alert are pruned. Record pruning keeps the newest record per (incident, source).
+- **LLM:** the 25 s limit applies to response headers only. After that, a 25 s idle timeout applies per chunk, so long Claude/GPT replies no longer fail and get retried (each attempt was billed). Mid-stream failures are not retried, except an explicit overload. Pre-stream timeouts are retried. The SSE parser handles a final event without a blank line, and CR line endings. Empty Claude text blocks are not replayed. The OpenAI model list hides instruct/pro/codex models. The Claude default is Sonnet 5.5 rather than Opus (users pay).
+- **Keystore:** operations are serialized (a key saved during PBKDF2 was lost). The device key is created once even under concurrent first use. Unlock uses the stored iteration count. Changing a passphrase requires the current one, and there's now UI for it.
+- **Sources:** HTML stripping no longer deletes text like `< 2.1 … >` (affected versions). FTC times use EST/EDT correctly. Zoneless dates are no longer read in the user's local time. Resuming beyond the 30-day clamp is reported as a gap. Body-read timeouts are reported as `TIMEOUT`. The GitHub watermark advances when the page cap is hit.
+- **UI:** 409 errors are no longer shown as success (mode switch during a run, review, model change). The popup polls while a check runs. Every handler has error handling. "Remove key" keeps host access if the delete failed. The Alerts page sections load independently and explain cross-mode alert links. Source links must use an https host from the manifest. Branding is consistent. Dark-mode form controls, aria-live and labels were added.
+- **Release:** `LICENSE` (MIT); `privacy.html` (data flows, key storage, retention, deletion), linked from the popup and Settings; a welcome card opens on first install; `homepage_url`, `short_name` and `default_title` added; `npm run package` runs the tests, checks versions, referenced files and key-like strings, and writes `dist/cyber-radar-<version>.zip`. The e2e harness was fixed: it lacked the global-provider hooks.
+
 ## Known limitations
 
 - NSA disabled (automated-access protection). Catch-up for CISA/AWS is bounded (5 index pages / archive page, ≤6/≤4 detail fetches per run). Live LLM validated with Gemini only (fixture sources); Claude and OpenAI not yet run.
 - Browser fetch cannot check DNS answers, so private-address SSRF checks apply only in Node scripts. The extension relies on fixed HTTPS allowlists, final-URL validation and no redirects for requests with secrets.
 - Device-protection mode does not defend against an attacker with full control of the user's OS account (passphrase mode raises the bar).
-- NVD can approach the 25 s per-request limit; a slow day shows NVD as degraded for that run.
+- NVD can approach the 25 s per-request limit; a slow day shows NVD as degraded for that run. NVD discovery queries `cvssV3Severity=CRITICAL`, so CVEs with only a CVSS v4 score are found via KEV/vendor sources, not NVD discovery.
+- Chrome host-permission paths are ignored for access, so `https://aws.amazon.com/*` stays host-wide; the adapter itself only requests `/security/security-bulletins/` paths.
 - The MSRC CVRF document (~25 MB) is parsed in the service worker; it's only downloaded when a recent monthly document changes.
 - Chrome alarms are best-effort; nothing runs while Chrome/backend/host is off.
 - Operator review can dismiss/requeue `needs_review` items (audited) but cannot approve an alert; that is intentional.
@@ -99,6 +114,6 @@ smoke check (`npm run smoke`). Live smoke: 2026-12-22 (re-run after the standalo
 1. **Load the extension in Chrome** (Chrome 120+). Check: demo run → notification → trace; switch to Live, add the Gemini key, run now; scheduler test mode; passphrase lock/unlock; worker restart (chrome://extensions → service worker → stop) keeps data.
 2. `npm run e2e -- --provider anthropic` / `openai` once those keys are available.
 3. Revisit Phase 2 (Telegram) under the BYOK model (see CLAUDE.md §10 note).
-4. Web Store readiness per CLAUDE.md §10A: privacy policy covering BYOK and host-permission justifications, pilot.
+4. Web Store submission per CLAUDE.md §10A: host the privacy text (from `extension/privacy.html`) at a public URL for the listing, write a justification for each of the 13 hosts and for `'wasm-unsafe-eval'` (sql.js), screenshots, then a small opt-in pilot. Nothing has been submitted.
 
 Local leftovers from the old backend (gitignored, safe to delete when no longer needed): `backend/.env`, `backend/data/`. The e2e/smoke scripts still read keys from `backend/.env` as a fallback.

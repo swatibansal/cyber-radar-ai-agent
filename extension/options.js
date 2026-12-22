@@ -31,6 +31,14 @@ $('unlock').addEventListener('click', async () => {
   load();
 });
 $('lock').addEventListener('click', async () => { await call(() => csaApi('/api/keystore/lock', { method: 'POST' }), 'Locked.'); load(); });
+$('changePass').addEventListener('click', async () => {
+  const cur = $('passUnlock').value, a = $('passNew1').value, b = $('passNew2').value;
+  for (const id of ['passUnlock', 'passNew1', 'passNew2']) $(id).value = '';
+  if (!cur) return flash('Enter your current passphrase first.', 'bad');
+  if (a !== b) return flash('New passphrases do not match.', 'bad');
+  await call(() => csaApi('/api/keystore/passphrase', { method: 'POST', body: { passphrase: a, currentPassphrase: cur } }), 'Passphrase changed.');
+  load();
+});
 $('disablePass').addEventListener('click', async () => {
   const p = $('passUnlock').value; $('passUnlock').value = '';
   if (!p) return flash('Enter your current passphrase to remove it.', 'bad');
@@ -84,7 +92,8 @@ function providerCard(p, active, models) {
     if (r) load({ [p.id]: r.data.models });
   } }, 'Load models');
   const remove = el('button', { class: 'danger', onclick: async () => {
-    await call(() => csaApi(`/api/credentials/${p.id}`, { method: 'DELETE' }), `${p.label} key removed.`);
+    const r = await call(() => csaApi(`/api/credentials/${p.id}`, { method: 'DELETE' }), `${p.label} key removed.`);
+    if (!r) return; // keep the host permission while the key is still stored
     await chrome.permissions.remove({ origins: [`${PROVIDER_ORIGINS[p.id]}/*`] });
     load();
   } }, 'Remove key');
@@ -103,7 +112,7 @@ function providerCard(p, active, models) {
 
 // --- schedule ----------------------------------------------------------------------
 async function renderSchedule(settings, lastScheduledRun) {
-  const info = await chrome.runtime.sendMessage({ type: 'scheduleInfo' });
+  const info = (await chrome.runtime.sendMessage({ type: 'scheduleInfo' }).catch(() => null)) ?? { log: [] };
   $('monitoring').checked = settings.monitoringEnabled;
   $('interval').value = String(settings.scheduleMinutes ?? 240);
   $('interval').disabled = !settings.monitoringEnabled;
@@ -140,7 +149,7 @@ $('audiences').addEventListener('change', async () => {
   await call(() => csaApi('/api/settings', { method: 'PATCH', body: { audiences: picked } }), 'Saved.');
 });
 $('testNotification').addEventListener('click', async () => {
-  const r = await chrome.runtime.sendMessage({ type: 'testNotification' });
+  const r = (await chrome.runtime.sendMessage({ type: 'testNotification' }).catch(() => null)) ?? { error: 'The extension is starting up. Try again in a moment.' };
   flash(r.error || 'Test notification sent. If you did not see it, check your OS notification settings for Chrome.', r.error ? 'bad' : 'ok');
 });
 
@@ -161,6 +170,10 @@ async function load(models = {}) {
   for (const box of $('audiences').querySelectorAll('input')) box.checked = s.audiences.includes(box.value);
   await renderSchedule(s, status.lastScheduledRun);
 }
+
+// First install opens Settings with #welcome: show the getting-started card.
+$('welcome').hidden = location.hash !== '#welcome';
+$('dismissWelcome').addEventListener('click', () => { $('welcome').hidden = true; history.replaceState(null, '', 'options.html'); });
 
 load();
 setInterval(() => { if (!document.hidden) renderScheduleOnly(); }, 15_000);

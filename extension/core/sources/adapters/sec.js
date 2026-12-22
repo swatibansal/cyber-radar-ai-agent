@@ -2,7 +2,7 @@
 // alerts (account compromise, impersonation, crypto/fraud schemes) are kept;
 // no market analysis. Endpoint returned 403 to the implementation fetcher,
 // so this parser is unverified until a live smoke check passes.
-import { htmlToText, parseDate, inWindow, absoluteUrl, decodeEntities } from '../parse.js';
+import { htmlToText, parseDate, inWindow, absoluteUrl } from '../parse.js';
 import { SourceError } from '../http.js';
 import { nextWatermark } from '../common.js';
 import { extractFacts, classifyAudience, classifyCategories } from '../../evidence.js';
@@ -22,7 +22,7 @@ export function parseSecIndex(html) {
     if (!title || /^(alerts|bulletins|investor alerts and bulletins)$/i.test(title) || /^view alerts related to/i.test(title)) continue; // navigation links
     const near = htmlToText(html.slice(m.index, m.index + 1500));
     const date = near.match(DATE_RE);
-    out.push({ url: absoluteUrl(m[1], BASE), title: decodeEntities(title), date: date ? parseDate(date[1]) : null, text: near.slice(0, 800) });
+    out.push({ url: absoluteUrl(m[1], BASE), title, date: date ? parseDate(date[1]) : null, text: near.slice(0, 800) });
   }
   return out;
 }

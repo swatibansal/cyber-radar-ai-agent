@@ -53,6 +53,8 @@ export default {
       pages++;
     }
     const complete = !url;
-    return { records, nextCursor: complete ? nextWatermark(cursor, records.map((r) => r.updatedAt)) : cursor, complete };
+    // Results are sorted by update time ascending, so the watermark can advance
+    // even when the page cap is hit; the next run continues from there.
+    return { records, nextCursor: nextWatermark(cursor, records.map((r) => r.updatedAt)), complete };
   },
 };

@@ -61,6 +61,6 @@ async function init() {
     $('summary').replaceChildren(el('p', { class: 'bad', text: err.message }));
   }
 }
-$('runs').addEventListener('change', (e) => load(e.target.value));
+$('runs').addEventListener('change', (e) => load(e.target.value).catch((err) => $('summary').replaceChildren(el('p', { class: 'bad', text: err.message }))));
 $('reload').addEventListener('click', init);
 init();

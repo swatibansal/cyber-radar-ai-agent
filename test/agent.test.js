@@ -184,3 +184,13 @@ test('simultaneous triggers cannot start concurrent runs', async () => {
   await env.runner.wait(a.runId);
   assert.equal(env.store.listAlerts().length, 1);
 });
+
+test('a candidate offered in one session is not re-offered to the next session of the same run', async () => {
+  const env = await makeEnv({ scenario: 'critical' });
+  env.store.patchSettings({ notifications: 'off' });
+  const { run } = await env.run();
+  assert.equal(run.sessions, 1);
+  assert.equal(run.status, 'completed');
+  const second = await env.run();
+  assert.ok(second.run.llm_calls <= 2, `nothing new to process (${second.run.llm_calls} calls)`);
+});

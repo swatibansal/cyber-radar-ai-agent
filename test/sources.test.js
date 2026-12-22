@@ -333,3 +333,12 @@ test('ingest: watermark + overlap, idempotent re-fetch, per-source failure isola
   assert.equal(store.findIncidentByAliases(['CVE-2099-0001']), 'CVE-2099-0001');
   assert.ok(store.incidentRecords('CVE-2099-0001').length >= 2);
 });
+
+test('parsers keep comparison text, handle US Eastern DST and reject zoneless dates', async () => {
+  const { htmlToText } = await import('../extension/core/sources/parse.js');
+  assert.equal(htmlToText('Affects versions < 2.1 of Foo. Upgrade > now. <p>Done</p>'), 'Affects versions < 2.1 of Foo. Upgrade > now. Done');
+  assert.equal(parseDate('July 1, 2026 | 9:00AM'), '2026-07-01T13:00:00.000Z'); // EDT
+  assert.equal(parseDate('December 21, 2026 | 9:00AM'), '2026-12-21T14:00:00.000Z'); // EST
+  assert.equal(parseDate('12/21/2026'), null);
+  assert.equal(parseDate('2026-12-09T08:00:00'), '2026-12-09T08:00:00.000Z');
+});

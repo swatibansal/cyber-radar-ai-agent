@@ -82,6 +82,7 @@ export async function createController({ chrome, kv, session, sqlOptions = {}, f
 
   const router = createApiRouter({
     store: () => current.store, config: () => current.config, runner: () => current.runner, keystore, hasHostPermission, getProvider, setProvider,
+    storageError: () => current.persister.lastError,
     listModelsImpl: (provider, apiKey) => listModels(provider, apiKey, { fetchImpl }),
     setMode: async (mode) => { if (mode !== current.mode) { await open(mode); await ensureSchedule(); } },
   });
@@ -92,12 +93,17 @@ export async function createController({ chrome, kv, session, sqlOptions = {}, f
     const { store } = current;
     for (const d of store.pendingDeliveries('chrome').filter((x) => x.status === 'pending')) {
       if (!store.claimDelivery(d.id, clock())) continue;
+      // Make the claim durable before showing: a restart then reconciles it
+      // instead of showing the same notification again.
+      await current.persister.flush();
       try {
         const level = await chrome.notifications.getPermissionLevel();
         if (level !== 'granted') throw new Error('Notifications are blocked for this extension or by the OS');
         const { notificationMap = {} } = await chrome.storage.local.get('notificationMap');
-        notificationMap[d.notification_id] = d.alert_id;
-        await chrome.storage.local.set({ notificationMap });
+        notificationMap[d.notification_id] = { alertId: d.alert_id, mode: current.mode, at: clock().toISOString() };
+        // Keep the click map small: the newest 100 notifications.
+        const trimmed = Object.fromEntries(Object.entries(notificationMap).sort((a, b) => String(b[1]?.at ?? '').localeCompare(String(a[1]?.at ?? ''))).slice(0, 100));
+        await chrome.storage.local.set({ notificationMap: trimmed });
         await chrome.notifications.create(d.notification_id, { type: 'basic', iconUrl: 'icons/icon128.png', title: d.title, message: d.message, priority: 2 });
         store.ackDelivery(d.id, 'accepted', null, clock());
       } catch (e) {

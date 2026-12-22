@@ -86,3 +86,14 @@ test('fetch results are bounded and carry coverage', async () => {
   assert.equal(r.coverage.healthy.length, 14);
   assert.deepEqual(r.coverage.disabled, ['nsa']);
 });
+
+test('with notifications off an eligible incident is recorded, leaves the inbox and is not reported as unfinished', async () => {
+  const { store, ctx, call } = await setup();
+  store.patchSettings({ notifications: 'off' });
+  const c = ctx();
+  await call(c, 'fetch_security_advisories', { lookbackDays: 7 });
+  const v = await call(c, 'verify_threat', { candidateId: 'CVE-2099-12345' });
+  assert.match(v.note, /turned off/);
+  assert.equal(store.getIncident('CVE-2099-12345').state, 'high');
+  assert.equal(store.inboxCount(), 0);
+});

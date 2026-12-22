@@ -65,7 +65,8 @@ export function createApiRouter(ctx) {
       const p = await providers();
       return ok({ mode: ctx.config().mode, settings: await settingsView(), activeRunId: store.activeRun(), lastRun: runView(store.listRuns(1)[0]),
         latestAlert: alertView(store.listAlerts(1)[0]), unread: store.unreadCount(), providers: p.list, keystore: p.keystore,
-        lastScheduledRun: runView(store.lastRunByTrigger('scheduled')), checkIntervalMinutes: ctx.config().checkIntervalMinutes });
+        lastScheduledRun: runView(store.lastRunByTrigger('scheduled')), checkIntervalMinutes: ctx.config().checkIntervalMinutes,
+        storageError: ctx.storageError?.() ?? null });
     }],
     ['POST', /^\/api\/runs$/, async (body) => {
       const store = ctx.store();
@@ -167,8 +168,9 @@ export function createApiRouter(ctx) {
       return ok({ provider: (await providers()).list.find((p) => p.id === provider) });
     }],
     ['POST', /^\/api\/keystore\/passphrase$/, async (body) => {
-      if (validate(passSchema, body ?? {}).length) return err(400, 'Enter a passphrase.');
-      try { await ctx.keystore.enablePassphrase(body.passphrase); } catch (e) { return keystoreFailure(e) ?? err(500, 'Could not enable the passphrase.'); }
+      const schema = { ...passSchema, properties: { ...passSchema.properties, currentPassphrase: passSchema.properties.passphrase } };
+      if (validate(schema, body ?? {}).length) return err(400, 'Enter a passphrase.');
+      try { await ctx.keystore.enablePassphrase(body.passphrase, body.currentPassphrase); } catch (e) { return keystoreFailure(e) ?? err(500, 'Could not enable the passphrase.'); }
       return ok({ keystore: (await providers()).keystore });
     }],
     ['DELETE', /^\/api\/keystore\/passphrase$/, async (body) => {

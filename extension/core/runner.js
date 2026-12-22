@@ -21,6 +21,8 @@ export function createRunner({ store, config, deps, clock = () => new Date() }) 
     store.recoverAbandonedRuns(now);
     const active = store.activeRun();
     if (active) return { conflict: true, runId: active };
+    // Also guard on in-memory state, in case a run outlived its lease.
+    if (running.size) return { conflict: true, runId: [...running.keys()][0] };
     const owner = `pending_${now.getTime()}_${Math.random().toString(36).slice(2)}`;
     const ttl = config.limits.runBudgetMs + 120_000;
     if (!store.acquireLease('run', owner, ttl, now)) return { conflict: true, runId: store.activeRun() };
@@ -29,7 +31,7 @@ export function createRunner({ store, config, deps, clock = () => new Date() }) 
     const promise = execute(runId, trigger).finally(async () => {
       store.releaseLease('run', runId);
       running.delete(runId);
-      await deps.onFinished?.(runId);
+      try { await deps.onFinished?.(runId); } catch (e) { console.error(`[run ${runId}] post-run delivery failed:`, e?.message); }
     });
     running.set(runId, promise);
     return { conflict: false, runId };
@@ -69,7 +71,7 @@ export function createRunner({ store, config, deps, clock = () => new Date() }) 
       const offeredInRun = new Set();
       const registry = createToolRegistry();
       for (session = 1; session <= config.limits.maxSessionsPerRun; session++) {
-        if (session > 1 && (!store.inboxCount() || runSignal.aborted)) break;
+        if (session > 1 && (!store.inboxCount({ exclude: [...offeredInRun] }) || runSignal.aborted)) break;
         const context = createSessionContext({ store, runId, session, mode: config.mode, now: clock(), settings: store.getSettings(), limits: config.limits,
           coverage, enrich: deps.enrich, offeredInRun });
         trace('session_start', { session, inbox: store.inboxCount() });

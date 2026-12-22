@@ -14,11 +14,12 @@
 // canonical assistant message as `provider_content` and reuse it verbatim.
 
 export class LlmError extends Error {
-  constructor(code, message, { retryAfterSeconds = null, status = null } = {}) {
+  constructor(code, message, { retryAfterSeconds = null, status = null, midStream = false } = {}) {
     super(message);
     this.code = code; // RATE_LIMITED | TIMEOUT | PROVIDER_ERROR | AUTH_ERROR | MALFORMED_RESPONSE | NOT_CONFIGURED
     this.retryAfterSeconds = retryAfterSeconds;
     this.status = status;
+    this.midStream = midStream; // failed after the reply started arriving
   }
 }
 
@@ -55,18 +56,24 @@ async function providerFetch(provider, path, { apiKey, body, method = 'POST', si
   const auth = provider === 'openai' ? { authorization: `Bearer ${apiKey}` }
     : provider === 'anthropic' ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }
     : { 'x-goog-api-key': apiKey };
-  const timeout = AbortSignal.timeout(timeoutMs);
+  // timeoutMs bounds the wait for response headers only; once streaming,
+  // readSse applies an idle timeout per chunk instead (long replies are fine).
+  const ctrl = new AbortController();
+  const headerTimer = setTimeout(() => ctrl.abort(new DOMException('LLM request timed out', 'TimeoutError')), timeoutMs);
   let res;
   try {
     res = await (fetchImpl ?? fetch)(url.href, {
       method, headers: { ...auth, ...(body ? { 'content-type': 'application/json' } : {}), ...extraHeaders },
-      body: body ? JSON.stringify(body) : undefined, signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      body: body ? JSON.stringify(body) : undefined, signal: signal ? AbortSignal.any([signal, ctrl.signal]) : ctrl.signal,
       redirect: 'error', credentials: 'omit', cache: 'no-store',
     });
   } catch (err) {
     if (err?.name === 'TimeoutError' || err?.name === 'AbortError') throw new LlmError('TIMEOUT', `LLM request timed out after ${timeoutMs} ms`);
     throw new LlmError('PROVIDER_ERROR', 'Network error contacting the LLM provider');
+  } finally {
+    clearTimeout(headerTimer);
   }
+  streamAbort.set(res, () => ctrl.abort(new DOMException('LLM stream stalled', 'TimeoutError')));
   if (!res.ok) {
     let text = '';
     try { text = (await res.text()).slice(0, 2000); } catch { /* ignore */ }
@@ -78,29 +85,49 @@ async function providerFetch(provider, path, { apiKey, body, method = 'POST', si
   return res;
 }
 
-// Server-sent events parser over a fetch body.
-export async function* readSse(res) {
+const streamAbort = new WeakMap(); // response -> abort its request
+
+function parseSseEvent(raw) {
+  let event = 'message';
+  const data = [];
+  for (const line of raw.split('\n')) {
+    if (line.startsWith('event:')) event = line.slice(6).trim();
+    else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
+  }
+  return data.length ? { event, data: data.join('\n') } : null;
+}
+
+// Server-sent events parser over a fetch body. Fails with TIMEOUT if no bytes
+// arrive for idleMs. Errors after the first byte are marked midStream so the
+// (already billed) request is not retried blindly.
+export async function* readSse(res, { idleMs = 25_000 } = {}) {
   const reader = res.body.getReader();
   const dec = new TextDecoder();
   let buf = '';
   let total = 0;
+  const read = () => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { streamAbort.get(res)?.(); reader.cancel().catch(() => {}); reject(new LlmError('TIMEOUT', `LLM stream stalled for ${idleMs} ms`, { midStream: true })); }, idleMs);
+    reader.read().then((r) => { clearTimeout(timer); resolve(r); }, (err) => {
+      clearTimeout(timer);
+      reject(err instanceof LlmError ? err : err?.name === 'TimeoutError' || err?.name === 'AbortError'
+        ? new LlmError('TIMEOUT', 'LLM stream was interrupted', { midStream: true })
+        : new LlmError('PROVIDER_ERROR', 'LLM stream was interrupted', { midStream: true }));
+    });
+  });
   for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
+    const { done, value } = await read();
+    // Normalize CRLF and bare CR; keep a trailing CR in case its LF is in the next chunk.
+    buf += done ? dec.decode() : dec.decode(value, { stream: true });
+    buf = buf.replace(/\r\n/g, '\n').replace(/\r(?!$)/g, '\n');
+    if (done) buf = buf.replace(/\r$/, '\n');
+    for (let i = buf.indexOf('\n\n'); i !== -1; i = buf.indexOf('\n\n')) {
+      const ev = parseSseEvent(buf.slice(0, i));
+      buf = buf.slice(i + 2);
+      if (ev) yield ev;
+    }
+    if (done) { const last = buf.trim() && parseSseEvent(buf); if (last) yield last; return; }
     total += value.byteLength;
     if (total > MAX_STREAM_BYTES) { await reader.cancel(); throw new LlmError('MALFORMED_RESPONSE', 'LLM stream exceeded size limit'); }
-    buf += dec.decode(value, { stream: true });
-    for (let m = buf.match(/\r?\n\r?\n/); m; m = buf.match(/\r?\n\r?\n/)) {
-      const raw = buf.slice(0, m.index);
-      buf = buf.slice(m.index + m[0].length);
-      let event = 'message';
-      const data = [];
-      for (const line of raw.split(/\r?\n/)) {
-        if (line.startsWith('event:')) event = line.slice(6).trim();
-        else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
-      }
-      if (data.length) yield { event, data: data.join('\n') };
-    }
   }
 }
 
@@ -110,8 +137,13 @@ async function withRetry(fn, { signal, maxAttempts = 3 }) {
     try {
       return await fn();
     } catch (err) {
-      const e = err instanceof LlmError ? err : new LlmError('PROVIDER_ERROR', 'LLM call failed');
-      const transient = e.code === 'RATE_LIMITED' || (e.code === 'PROVIDER_ERROR' && (!e.status || e.status >= 500 || e.status === 529));
+      const e = err instanceof LlmError ? err
+        : err instanceof SyntaxError ? new LlmError('MALFORMED_RESPONSE', 'The provider sent an unreadable streamed reply')
+        : new LlmError('PROVIDER_ERROR', 'LLM call failed');
+      // Retry rate limits, overloads and failures before any reply arrived; a
+      // reply that broke mid-stream is retried only for an explicit overload.
+      const transient = e.code === 'RATE_LIMITED' || (e.code === 'TIMEOUT' && !e.midStream)
+        || (e.code === 'PROVIDER_ERROR' && (e.midStream ? e.status === 529 : !e.status || e.status >= 500));
       if (!transient || attempt >= maxAttempts || signal?.aborted) throw e;
       await sleep(Math.min((e.retryAfterSeconds ?? 2 ** attempt) * 1000, 20_000));
     }
@@ -247,7 +279,7 @@ export async function accumulateAnthropicStream(events) {
       }
       case 'content_block_stop': break;
       case 'message_delta': if (d.delta?.stop_reason) msg.stop_reason = d.delta.stop_reason; Object.assign(msg.usage, d.usage ?? {}); break;
-      case 'error': throw new LlmError('PROVIDER_ERROR', `LLM provider error: ${scrub(d.error?.message)}`, { status: d.error?.type === 'overloaded_error' ? 529 : null });
+      case 'error': throw new LlmError('PROVIDER_ERROR', `LLM provider error: ${scrub(d.error?.message)}`, { status: d.error?.type === 'overloaded_error' ? 529 : null, midStream: true });
       default: break;
     }
   }
@@ -259,7 +291,8 @@ export async function accumulateAnthropicStream(events) {
     rawArgs[b.id] = raw || '{}';
     try { b.input = raw ? JSON.parse(raw) : {}; } catch { b.input = {}; }
   });
-  msg.content = msg.content.filter(Boolean);
+  // Drop empty text blocks: the API rejects them when the history is replayed.
+  msg.content = msg.content.filter((b) => b && !(b.type === 'text' && !b.text));
   return fromAnthropicResponse(msg, { rawArgs });
 }
 
@@ -392,7 +425,9 @@ export async function listModels(provider, apiKey, { timeoutMs = 15_000, fetchIm
   const get = async (path) => (await providerFetch(provider, path, { apiKey, method: 'GET', timeoutMs, fetchImpl })).json();
   if (provider === 'openai') {
     const j = await get('/v1/models');
-    return (j.data ?? []).map((m) => m.id).filter((id) => /^(gpt-|o\d|chatgpt-)/.test(id) && !/(audio|realtime|transcribe|tts|image|search|embedding)/.test(id)).sort();
+    return (j.data ?? []).map((m) => m.id).filter((id) => /^(gpt-|o\d)/.test(id)
+      // Keep chat models that support function calling on Chat Completions.
+      && !/(audio|realtime|transcribe|tts|image|search|embedding|instruct|codex|-pro\b|deep-research|moderation|davinci|babbage)/.test(id)).sort();
   }
   if (provider === 'anthropic') {
     const ids = [];
@@ -403,7 +438,7 @@ export async function listModels(provider, apiKey, { timeoutMs = 15_000, fetchIm
       if (!j.has_more) break;
       after = j.last_id;
     }
-    return ids;
+    return ids.filter((id) => /^claude-/.test(id));
   }
   if (provider === 'google') {
     const ids = [];
@@ -427,7 +462,8 @@ export async function listModels(provider, apiKey, { timeoutMs = 15_000, fetchIm
 const DEFAULT_MODEL_PREFERENCES = {
   // flash-lite: cheapest and highest-capacity tier; the newest flash is often overloaded (HTTP 503).
   google: [/^gemini-[\d.]+-flash-lite$/, /^gemini-[\d.]+-flash$/, /^gemini-.*flash/],
-  anthropic: [/^claude-opus-5-5$/, /^claude-sonnet-5-5$/, /^claude-/],
+  // Sonnet: strong tool use at a lower price than Opus (users pay for their own usage).
+  anthropic: [/^claude-sonnet-5-5$/, /^claude-sonnet-/, /^claude-opus-/, /^claude-/],
   openai: [/^gpt-5(\.\d+)?-mini$/, /^gpt-5(\.\d+)?$/, /^gpt-/],
 };
 const versionOf = (id) => (id.match(/(\d+(?:\.\d+)?)/)?.[1] ?? '0').split('.').map(Number);

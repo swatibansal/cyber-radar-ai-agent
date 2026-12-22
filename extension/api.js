@@ -10,8 +10,18 @@ async function csaApi(path, { method = 'GET', body } = {}) {
   try { res = await chrome.runtime.sendMessage({ type: 'api', method, path, body: body ?? null }); }
   catch { throw new ApiError('The extension is starting up. Try again in a moment.', 0); }
   if (!res || res.error && res.status == null) throw new ApiError(res?.error ?? 'No response from the extension', 0);
-  if (res.status >= 400 && res.status !== 409) throw new ApiError(res.data?.error || `Error ${res.status}`, res.status, res.data);
+  if (res.status >= 400) throw new ApiError(res.data?.error || `Error ${res.status}`, res.status, res.data);
   return res;
+}
+
+// Links shown to the user must point at an official source host this
+// extension is allowed to read (from the manifest), over https.
+const SOURCE_HOSTS = new Set((chrome.runtime.getManifest().host_permissions ?? []).map((p) => { try { return new URL(p.replace('/*', '/')).host; } catch { return null; } }).filter(Boolean));
+function safeLink(u) {
+  try {
+    const x = new URL(u);
+    return x.protocol === 'https:' && SOURCE_HOSTS.has(x.host) ? el('a', { href: x.href, target: '_blank', rel: 'noopener noreferrer' }, x.href) : null;
+  } catch { return null; }
 }
 
 // Safe DOM helper: text only, no HTML parsing.

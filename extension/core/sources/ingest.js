@@ -14,7 +14,9 @@ const STATUS_FOR_CODE = { RATE_LIMITED: 'rate_limited' };
 
 function sanitizeError(err) {
   if (err instanceof SourceError) return { code: err.code, message: err.message.slice(0, 200), retryAfterSeconds: err.retryAfterSeconds };
-  return { code: 'ADAPTER_ERROR', message: 'Unexpected adapter failure (see backend log).' };
+  if (err?.name === 'TimeoutError' || err?.name === 'AbortError') return { code: 'TIMEOUT', message: 'The source did not respond in time.' };
+  console.warn('[source] unexpected adapter failure:', err?.message);
+  return { code: 'ADAPTER_ERROR', message: 'Unexpected adapter failure; see the extension service-worker console.' };
 }
 
 // Persist one normalized record; returns { inserted, incidentId, changed }.
@@ -121,9 +123,11 @@ export async function refreshSources({ store, fetcher, now = new Date(), signal,
       return;
     }
     const baseline = new Date(now.getTime() - limits.baselineDays * DAY).toISOString();
-    const since = row.cursor?.watermark
-      ? new Date(Math.max(Date.parse(row.cursor.watermark) - limits.overlapHours * HOUR, now.getTime() - 30 * DAY)).toISOString()
-      : baseline;
+    // Resume from the watermark, but never further back than 30 days; when that
+    // clamp applies the skipped span is reported as a gap, not hidden.
+    const resumeFrom = row.cursor?.watermark ? Date.parse(row.cursor.watermark) - limits.overlapHours * HOUR : null;
+    const clamped = resumeFrom != null && resumeFrom < now.getTime() - 30 * DAY;
+    const since = resumeFrom == null ? baseline : new Date(clamped ? now.getTime() - 30 * DAY : resumeFrom).toISOString();
     const until = now.toISOString();
     const sourceSignal = AbortSignal.any([signal ?? new AbortController().signal, AbortSignal.timeout(limits.sourceTimeoutMs * 3)]);
     store.updateSource(source.id, { last_attempt_at: until, adapter_version: source.adapter?.version ?? 'mock' });
@@ -142,11 +146,11 @@ export async function refreshSources({ store, fetcher, now = new Date(), signal,
         store.updateSource(source.id, {
           status, cursor: result.nextCursor ?? row.cursor, etag: result.etag ?? row.etag, last_modified: result.lastModified ?? row.last_modified,
           last_success_at: until, last_error: result.complete ? null : 'PARTIAL: more records pending; resumes next run',
-          record_count: row.record_count + newRecords, gap_detected: result.gap ? 1 : 0,
+          record_count: row.record_count + newRecords, gap_detected: result.gap || clamped ? 1 : 0,
           lag_seconds: result.nextCursor?.watermark ? Math.round((now - new Date(result.nextCursor.watermark)) / 1000) : null,
           next_due_at: new Date(now.getTime() + source.cadenceMinutes * 60_000).toISOString(),
         });
-        coverage.push({ sourceId: source.id, status, newRecords, changedIncidents: changed.length, gap: Boolean(result.gap), notModified: Boolean(result.notModified), lastSuccessAt: until });
+        coverage.push({ sourceId: source.id, status, newRecords, changedIncidents: changed.length, gap: Boolean(result.gap || clamped), ...(clamped ? { note: `not checked since ${row.cursor.watermark.slice(0, 10)}; items older than 30 days were skipped` } : {}), notModified: Boolean(result.notModified), lastSuccessAt: until });
       });
     } catch (err) {
       const e = sanitizeError(err);

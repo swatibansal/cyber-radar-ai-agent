@@ -7,6 +7,8 @@
     <span id="mode" class="pill"></span>
   </header>
 
+  <p id="storageError" class="card bad small" role="alert" hidden></p>
+
   <section id="setup" class="card callout" hidden>
     <h2>Finish setup</h2>
     <p id="setupText">Add an AI provider key to start monitoring.</p>
@@ -15,7 +17,7 @@
 
   <section id="resultCard" class="card result-card">
     <div class="label">Latest check</div>
-    <div id="result" class="result-text">—</div>
+    <div id="result" class="result-text" aria-live="polite">—</div>
     <div id="lastChecked" class="muted small"></div>
   </section>
 
@@ -43,7 +45,7 @@
   </section>
 
   <nav class="links">
-    <a href="#" id="openSettings">Settings</a><a href="trace.html" target="_blank">Execution trace</a><a href="alert.html" target="_blank">Alerts &amp; review</a>
+    <a href="#" id="openSettings">Settings</a><a href="trace.html" target="_blank">Execution trace</a><a href="alert.html" target="_blank">Alerts &amp; review</a><a href="privacy.html" target="_blank">Privacy</a>
   </nav>
   <p class="disclaimer">Monitors only the official sources listed under coverage, and only while Chrome is running. This is not a guarantee of protection or breach detection.</p>
   <script src="api.js"></script><script src="popup.js"></script>

@@ -35,7 +35,7 @@ function normalizeToolCalls(message, step) {
   const seen = new Set();
   return (message.tool_calls || []).map((c, i) => {
     let id = typeof c.id === 'string' && c.id ? c.id : `call_local_${step}_${i}`;
-    if (seen.has(id)) id = `${id}_${i}`;
+    for (let n = i; seen.has(id); n++) id = `${c.id || 'call_local'}_${n}`;
     seen.add(id);
     return { ...c, id };
   });
@@ -49,7 +49,7 @@ function finalizeRun({ choice, context, trace, usage, step }) {
   // An eligible, non-duplicate incident that was never queued is unfinished work.
   for (const [id, v] of context.verified) {
     const dup = context.history.get(id)?.duplicate;
-    if (v.verdict.decision === 'eligible' && !dup && !context.queued.some((q) => q.candidateId === id)) reasons.push(`REQUIRED_NOTIFICATION_NOT_QUEUED:${id}`);
+    if (v.verdict.decision === 'eligible' && !v.notificationsOff && !dup && !context.queued.some((q) => q.candidateId === id)) reasons.push(`REQUIRED_NOTIFICATION_NOT_QUEUED:${id}`);
   }
   const status = reasons.length ? 'incomplete' : 'completed';
   return { status, reasons, finalText: choice.message?.content ?? null, steps: step, usage };

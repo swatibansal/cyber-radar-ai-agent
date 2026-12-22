@@ -8,11 +8,12 @@ const every = (m) => (m % 60 === 0 ? `${m / 60} hour${m === 60 ? '' : 's'}` : `$
 function describeRun(run) {
   if (!run) return { cls: 'muted', text: 'No checks have run yet.' };
   if (run.status === 'running') return { cls: 'info', text: 'Check in progress…' };
-  if (run.status === 'failed') return { cls: 'bad', text: `Check failed — ${run.error ?? 'see the execution trace'}` };
-  if (run.status === 'incomplete') return { cls: 'warn', text: `Check incomplete — ${run.summary ?? ''}` };
+  if (run.status === 'failed') return { cls: 'bad', text: run.summary ?? `Check failed — ${run.error ?? 'see the execution trace'}` };
+  if (run.status === 'incomplete') return { cls: 'warn', text: run.summary ?? 'Check incomplete — see the execution trace.' };
   return { cls: 'ok', text: run.summary || 'No new verified critical alerts.' };
 }
 
+let poll = null;
 async function render() {
   let status;
   try {
@@ -36,13 +37,18 @@ async function render() {
   $('sub').textContent = status.activeRunId ? 'A check is running…' : s.monitoringEnabled ? 'Monitoring on' : 'Monitoring paused';
   $('runNow').disabled = Boolean(status.activeRunId) || needsProvider;
   $('runNow').textContent = status.activeRunId ? 'Running…' : 'Run check now';
+  // While a check runs, refresh every 3 s so the result appears without reopening.
+  if (status.activeRunId && !poll) poll = setInterval(render, 3000);
+  if (!status.activeRunId && poll) { clearInterval(poll); poll = null; }
+  $('storageError').hidden = !status.storageError;
+  $('storageError').textContent = status.storageError ? `Saving data failed: ${status.storageError}. Recent results may be lost if Chrome closes.` : '';
 
   const r = describeRun(status.lastRun);
   $('result').textContent = r.text;
   $('result').className = `result-text ${r.cls}`;
   $('lastChecked').textContent = status.lastRun ? `${status.lastRun.trigger === 'scheduled' ? 'Automatic' : 'Manual'} check · ${fmtTime(status.lastRun.finishedAt ?? status.lastRun.startedAt)}` : '';
 
-  const info = await chrome.runtime.sendMessage({ type: 'scheduleInfo' });
+  const info = (await chrome.runtime.sendMessage({ type: 'scheduleInfo' }).catch(() => null)) ?? {};
   $('monitoring').checked = s.monitoringEnabled;
   $('scheduleText').textContent = !s.monitoringEnabled ? 'Paused — no automatic checks.'
     : `Every ${every(info.testUntil ? 1 : s.scheduleMinutes ?? 240)}${info.testUntil ? ' (scheduler test mode)' : ''}. Next: ${info.scheduledTime ? fmtTime(new Date(info.scheduledTime).toISOString()) : '—'}`;
@@ -66,14 +72,18 @@ async function render() {
 
 $('runNow').addEventListener('click', async () => {
   $('runNow').disabled = true;
-  const res = await chrome.runtime.sendMessage({ type: 'runNow' });
+  const res = (await chrome.runtime.sendMessage({ type: 'runNow' }).catch(() => null)) ?? { error: 'The extension is starting up. Try again in a moment.' };
   $('result').textContent = res.error || (res.alreadyRunning ? 'A check is already running.' : 'Check started — you can close this window.');
   $('result').className = `result-text ${res.error ? 'bad' : 'info'}`;
-  setTimeout(render, 2000);
+  setTimeout(render, 1000);
 });
 $('monitoring').addEventListener('change', async (e) => {
-  await csaApi('/api/settings', { method: 'PATCH', body: { monitoringEnabled: e.target.checked } });
-  await chrome.runtime.sendMessage({ type: 'scheduleChanged' });
+  try {
+    await csaApi('/api/settings', { method: 'PATCH', body: { monitoringEnabled: e.target.checked } });
+    await chrome.runtime.sendMessage({ type: 'scheduleChanged' });
+  } catch (err) {
+    $('scheduleText').textContent = err.message;
+  }
   render();
 });
 

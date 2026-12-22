@@ -1,7 +1,8 @@
 {
   "name": "cyber-radar-ai-agent",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Standalone (BYOK) Chrome extension: cybersecurity intelligence agent with an explicit LLM loop.",
   "engines": { "node": ">=22.13" },
@@ -10,7 +11,8 @@
     "run:cli": "node scripts/cli.js",
     "smoke": "node scripts/smoke.js",
     "e2e": "node scripts/e2e.js",
-    "vendor": "node scripts/vendor-sqljs.js"
+    "vendor": "node scripts/vendor-sqljs.js",
+    "package": "npm test && node scripts/package.js"
   },
   "devDependencies": {
     "sql.js": "^1.17.0"

@@ -172,3 +172,59 @@ test('provider status never exposes key material and rejects display names', () 
   assert.match(status[2].problem, /model ID/);
   assert.throws(() => createLlmClient('google', { apiKey: '', model: 'x', config }), (e) => e.code === 'NOT_CONFIGURED');
 });
+
+test('SSE parser: last event without a trailing blank line, CRLF and bare CR line endings', async () => {
+  const { readSse } = await import('../extension/core/llm.js');
+  const collect = async (text) => { const out = []; for await (const e of readSse(new Response(text))) out.push(JSON.parse(e.data).a); return out; };
+  assert.deepEqual(await collect('data:{"a":1}\n\ndata:{"a":2}'), [1, 2]);
+  assert.deepEqual(await collect('data: {"a":1}\r\n\r\ndata: {"a":2}\r\r'), [1, 2]);
+});
+
+test('LLM timeouts: a slow but steady stream completes; a stalled stream fails as TIMEOUT and is not retried', async () => {
+  const enc = new TextEncoder();
+  const slow = (chunks, gapMs, stallAfter = Infinity) => {
+    let n = 0;
+    const impl = async () => { n++; return new Response(new ReadableStream({
+      async start(c) {
+        for (let i = 0; i < chunks.length; i++) {
+          if (i >= stallAfter) return; // never closes
+          await new Promise((r) => setTimeout(r, gapMs));
+          c.enqueue(enc.encode(chunks[i]));
+        }
+        c.close();
+      } })); };
+    impl.count = () => n;
+    return impl;
+  };
+  const cfg = testConfig({ limits: { ...testConfig().limits, llmTimeoutMs: 120 } });
+  const chunk = (t) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: t } }] })}\n\n`;
+  // Five chunks 60 ms apart = 300 ms total, longer than the 120 ms header timeout.
+  const steady = slow([chunk('a'), chunk('b'), chunk('c'), chunk('d'), chunk('e'), 'data: [DONE]\n\n'], 60);
+  const ok = await createLlmClient('openai', { apiKey: 'sk-test-openai-0123456789', model: 'gpt-x', config: cfg, fetchImpl: steady }).complete(request);
+  assert.equal(ok.choices[0].message.content, 'abcde');
+
+  const { readSse } = await import('../extension/core/llm.js');
+  const stalled = await slow([chunk('a'), chunk('b')], 5, 1)();
+  await assert.rejects(async () => { for await (const _ of readSse(stalled, { idleMs: 80 })) { /* drain */ } },
+    (e) => e instanceof LlmError && e.code === 'TIMEOUT' && e.midStream === true);
+});
+
+test('Anthropic stream: an empty text block is not kept for replay', async () => {
+  const { accumulateAnthropicStream } = await import('../extension/core/llm.js');
+  async function* ev() {
+    yield { data: JSON.stringify({ type: 'message_start', message: { model: 'm', usage: { input_tokens: 1 } } }) };
+    yield { data: JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }) };
+    yield { data: JSON.stringify({ type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 't1', name: 'fetch_security_advisories', input: {} } }) };
+    yield { data: JSON.stringify({ type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{"lookbackDays":7}' } }) };
+    yield { data: JSON.stringify({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 3 } }) };
+  }
+  const r = await accumulateAnthropicStream(ev());
+  assert.deepEqual(r.choices[0].message.provider_content.content.map((b) => b.type), ['tool_use']);
+});
+
+test('model lists and defaults: unusable OpenAI models are hidden; Claude defaults to Sonnet', async () => {
+  const { pickDefaultModel } = await import('../extension/core/llm.js');
+  const fake = async () => new Response(JSON.stringify({ data: ['gpt-5-mini', 'gpt-3.5-turbo-instruct', 'gpt-5-pro', 'gpt-5-codex', 'o4-mini', 'text-embedding-3'].map((id) => ({ id })) }));
+  assert.deepEqual(await listModels('openai', 'sk-test-openai-0123456789', { fetchImpl: fake }), ['gpt-5-mini', 'o4-mini']);
+  assert.equal(pickDefaultModel('anthropic', ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']), 'claude-sonnet-5-5');
+});

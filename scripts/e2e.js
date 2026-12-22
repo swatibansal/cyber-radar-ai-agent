@@ -58,7 +58,8 @@ for (const sc of SCENARIOS) {
     enrich: null,
   };
   const runner = createRunner({ store, config, deps });
-  const api = createApiRouter({ store: () => store, config: () => config, runner: () => runner, keystore, hasHostPermission: async () => true, setMode: async () => {} });
+  const api = createApiRouter({ store: () => store, config: () => config, runner: () => runner, keystore, hasHostPermission: async () => true, setMode: async () => {},
+    getProvider: async () => (await kv.get('llmProvider')) ?? null, setProvider: (id) => kv.set('llmProvider', id ?? null) });
 
   try {
     if (provider !== 'mock') {

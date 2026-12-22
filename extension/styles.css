@@ -1,6 +1,7 @@
 :root {
   --bg: #f5f6f8; --card: #fff; --text: #1b1d21; --muted: #5f6672; --line: #dfe2e7;
   --bad: #b3261e; --warn: #8a5300; --ok: #1e7b3c; --info: #1f5fa8; --accent: #b01e2d;
+  color-scheme: light dark;
   font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--text);
 }
 @media (prefers-color-scheme: dark) {
@@ -71,3 +72,5 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; 
 dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 10px 0; }
 dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
 .page header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }

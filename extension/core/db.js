@@ -77,14 +77,19 @@ export function openKv(indexedDBImpl = globalThis.indexedDB) {
 export function createPersister({ db, save, delayMs = 400 }) {
   let timer = null;
   let writing = Promise.resolve();
+  let lastError = null; // surfaced in /api/status: a failed save must not look durable
   const flush = () => {
     clearTimeout(timer);
     timer = null;
-    writing = writing.then(() => save(db.export())).catch((err) => console.error('[csa] database persist failed', err?.message));
+    writing = writing.then(() => save(db.export())).then(() => { lastError = null; }, (err) => {
+      lastError = String(err?.message ?? err).slice(0, 200);
+      console.error('[csa] database persist failed', lastError);
+    });
     return writing;
   };
   return {
     schedule: () => { if (!timer) timer = setTimeout(flush, delayMs); },
     flush,
+    get lastError() { return lastError; },
   };
 }

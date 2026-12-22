@@ -72,12 +72,14 @@ function requireOffered(ctx, id, tool) {
 async function fetchSecurityAdvisories(args, ctx) {
   const { store, limits, coverage } = ctx;
   const healthy = coverage.sources.filter((s) => s.status === 'healthy').length;
-  const batch = store.inbox({ exclude: [...ctx.offered.keys()], limit: limits.candidateBatchSize });
+  // Never re-offer a candidate already handed to an earlier session of this run.
+  const exclude = [...new Set([...ctx.offered.keys(), ...ctx.offeredInRun])];
+  const batch = store.inbox({ exclude, limit: limits.candidateBatchSize });
   if (!healthy && !batch.length) {
     return toolError('SOURCE_UNAVAILABLE', 'No authoritative source could be refreshed; check source status and retry later. Do not report an all-clear.', true, { coverage: compactCoverage(coverage) });
   }
   for (const inc of batch) { ctx.offered.set(inc.id, inc); ctx.offeredInRun.add(inc.id); }
-  const remaining = store.inbox({ exclude: [...ctx.offered.keys()], limit: 1 }).length > 0;
+  const remaining = store.inbox({ exclude: [...exclude, ...batch.map((b) => b.id)], limit: 1 }).length > 0;
   return {
     ok: true,
     lookbackDaysHint: args.lookbackDays,
@@ -122,9 +124,12 @@ async function verifyThreat({ candidateId: id }, ctx) {
   const verdict = evaluate(records, { now, audiences: settings.audiences, freshnessDays: limits.freshnessDays });
   const evidenceId = store.insertEvidence({ incidentId: id, revision: inc.material_revision, runId: ctx.runId, policyVersion: POLICY_VERSION,
     recordPks: records.map((r) => r.pk), verdict, now: now.toISOString() });
-  const state = { eligible: 'eligible', needs_review: 'needs_review', high: 'high', informational: 'informational', withdrawn: 'withdrawn' }[verdict.decision];
+  // With notifications off an eligible incident is recorded, not left in the
+  // inbox to be re-verified every run; a new material revision reopens it.
+  const notificationsOff = verdict.decision === 'eligible' && settings.notifications === 'off';
+  const state = notificationsOff ? 'high' : { eligible: 'eligible', needs_review: 'needs_review', high: 'high', informational: 'informational', withdrawn: 'withdrawn' }[verdict.decision];
   if (inc.state !== 'queued') store.updateIncident(id, { state, verdict, updated_at: now.toISOString() });
-  ctx.verified.set(id, { verdict, revision: inc.material_revision, evidenceId });
+  ctx.verified.set(id, { verdict, revision: inc.material_revision, evidenceId, notificationsOff });
   ctx.decisions.push({ candidateId: id, decision: verdict.decision, reasonCodes: verdict.reasonCodes });
 
   const body = {
@@ -133,6 +138,7 @@ async function verifyThreat({ candidateId: id }, ctx) {
     cvss: verdict.cvss ?? null, exploitationStatus: verdict.exploitationStatus ?? 'unknown',
     affectedAudience: verdict.affectedAudience ?? [], affectedProducts: verdict.affectedProducts ?? [],
     mitigation: verdict.mitigation ?? null, policyPath: verdict.path, policyDecision: verdict.decision, reasonCodes: verdict.reasonCodes, policyVersion: POLICY_VERSION,
+    ...(notificationsOff ? { note: 'Notifications are turned off in settings; this incident is recorded without an alert.' } : {}),
   };
   if (verdict.decision === 'needs_review') {
     return toolError('EVIDENCE_INCOMPLETE', 'Official evidence is missing, stale or conflicting. Retain the candidate for review; do not send a verified critical notification.', false, body);
@@ -173,7 +179,7 @@ async function sendNotification({ candidateId: id, summary }, ctx) {
   const { store, now } = ctx;
   const nowIso = now.toISOString();
   try {
-    return store.tx(() => {
+    const result = store.tx(() => {
       // Re-check everything from durable state inside the transaction.
       const settings = store.getSettings();
       if (settings.notifications === 'off') return blocked('notifications are disabled in settings');
@@ -196,9 +202,10 @@ async function sendNotification({ candidateId: id, summary }, ctx) {
         channel: 'chrome', subscriptionId: 'local-installation', now: nowIso,
       });
       store.updateIncident(id, { state: 'queued', updated_at: nowIso });
-      ctx.queued.push({ candidateId: id, alertId });
       return { ok: true, queued: true, alertId, channel: 'chrome', status: 'pending', notificationId };
     });
+    if (result.queued) ctx.queued.push({ candidateId: id, alertId: result.alertId }); // only after COMMIT
+    return result;
   } catch (err) {
     if (/UNIQUE/.test(String(err.message))) return blocked('duplicate delivery key');
     return toolError('PERSISTENCE_ERROR', 'The alert could not be stored; nothing was queued. Retry in a later run.', true);

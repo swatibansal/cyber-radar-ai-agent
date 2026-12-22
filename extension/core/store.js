@@ -177,7 +177,7 @@ export function openStore(db, { onCommit = () => {} } = {}) {
       return result;
     } catch (err) {
       depth--;
-      db.exec('ROLLBACK');
+      try { db.exec('ROLLBACK'); } catch { /* keep the original error */ }
       throw err;
     }
   }
@@ -300,16 +300,24 @@ export function openStore(db, { onCommit = () => {} } = {}) {
     // verdicts and alerts are kept.
     pruneRecords({ keepDays, now = new Date() }) {
       const cutoff = new Date(now.getTime() - keepDays * 86400_000).toISOString();
+      // The newest record per (incident, source) is kept so a later update is
+      // still evaluated against the earlier official statements.
       return q(`DELETE FROM source_records WHERE retrieved_at < ? AND incident_id IN (
         SELECT id FROM incidents WHERE state IN ('informational','high','withdrawn')
-        AND id NOT IN (SELECT incident_id FROM alerts))`).run(cutoff).changes;
+        AND id NOT IN (SELECT incident_id FROM alerts))
+        AND pk NOT IN (SELECT MAX(pk) FROM source_records GROUP BY incident_id, source_id)`).run(cutoff).changes;
     },
     // Trace retention is independent of dedup keys and pending work.
     pruneTraces({ keepRuns, keepDays, now = new Date() }) {
       const cutoff = new Date(now.getTime() - keepDays * 86400_000).toISOString();
+      // A trace goes when it is older than keepDays OR outside the newest keepRuns.
       q(`DELETE FROM trace_events WHERE run_id IN (
-           SELECT id FROM runs WHERE status != 'running' AND started_at < ?
-           AND id NOT IN (SELECT id FROM runs ORDER BY started_at DESC LIMIT ?))`).run(cutoff, keepRuns);
+           SELECT id FROM runs WHERE status != 'running' AND (started_at < ?
+           OR id NOT IN (SELECT id FROM runs ORDER BY started_at DESC LIMIT ?)))`).run(cutoff, keepRuns);
+      // Run summaries and evidence snapshots not backing an alert are kept 3x longer.
+      const old = new Date(now.getTime() - 3 * keepDays * 86400_000).toISOString();
+      q(`DELETE FROM evidence WHERE created_at < ? AND id NOT IN (SELECT evidence_id FROM alerts WHERE evidence_id IS NOT NULL)`).run(old);
+      q(`DELETE FROM runs WHERE status != 'running' AND started_at < ? AND id NOT IN (SELECT run_id FROM alerts WHERE run_id IS NOT NULL)`).run(old);
     },
 
     // --- sources -----------------------------------------------------------
@@ -378,8 +386,9 @@ export function openStore(db, { onCommit = () => {} } = {}) {
       const ex = new Set(exclude);
       return rows.filter((r) => !ex.has(r.id)).slice(0, limit).map((r) => ({ ...r, verdict: parse(r.verdict) }));
     },
-    inboxCount() {
-      return q("SELECT COUNT(*) n FROM incidents WHERE state IN ('pending','eligible')").get().n;
+    inboxCount({ exclude = [] } = {}) {
+      const ex = new Set(exclude);
+      return q("SELECT id FROM incidents WHERE state IN ('pending','eligible')").all().filter((r) => !ex.has(r.id)).length;
     },
     countIncidentsByState() {
       return Object.fromEntries(q('SELECT state, COUNT(*) n FROM incidents GROUP BY state').all().map((r) => [r.state, r.n]));

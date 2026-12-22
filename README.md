@@ -22,7 +22,8 @@ Status, test results, source coverage and remaining work are in `PROGRESS.md`.
    3. optionally, **Key protection**: add a passphrase;
    4. choose the **Automatic checks** interval (default 4 hours).
 
-Requires Chrome 120 or newer.
+Requires Chrome 120 or newer. On first install a welcome card explains demo vs live mode.
+What is sent where is described in the extension's **Privacy** page (`extension/privacy.html`).
 
 ## How your API key is handled
 
@@ -42,12 +43,13 @@ your computer account can use the extension as you. Passphrase mode raises that 
 
 ```bash
 npm install        # dev tooling only (sql.js for tests and vendoring)
-npm test           # 98 offline tests; run the real core in Node with the same sql.js build
+npm test           # 108 offline tests; run the real core in Node with the same sql.js build
 npm run run:cli -- --scenario campaign            # print a demo run's trace
 npm run smoke                                     # live check of every enabled source (internet)
 npm run e2e -- --provider google                  # real LLM end to end (costs tokens)
 npm run e2e -- --provider mock                    # harness self-check, no tokens
 npm run vendor     # refresh extension/vendor after upgrading sql.js
+npm run package    # tests + checks, then dist/cyber-radar-<version>.zip for the Chrome Web Store
 ```
 
 `smoke` and `e2e` read keys from environment variables or a gitignored `.env`
@@ -122,3 +124,7 @@ FTC, SEC Investor.gov, Treasury OFAC, Apple, Google Chrome, Android, Microsoft
 MSRC (RSS + CVRF exploitation data), AWS (RSS + archive catch-up), GitHub
 Advisory Database. NSA is registered but disabled: its feed blocks automated
 clients, and joint NSA/CISA advisories still arrive via CISA.
+
+## License
+
+MIT (see `LICENSE`). The vendored sql.js build is MIT-licensed (`extension/vendor/sql.js-LICENSE`).

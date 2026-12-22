@@ -8,6 +8,18 @@
   </header>
   <div id="flash" class="flash" role="status" aria-live="polite" hidden></div>
 
+  <section id="welcome" class="card callout" hidden>
+    <h2>Welcome to Cyber Radar</h2>
+    <p>Cyber Radar checks official security sources (CISA, NIST, FBI, FTC, Apple, Google, Microsoft, AWS, GitHub and others) on a schedule and shows a Chrome notification only for a <strong>new, verified, actionable critical</strong> risk.</p>
+    <ol>
+      <li><strong>Try it:</strong> it starts in Demo mode with fictional advisories. Open the toolbar icon and click <em>Run check now</em>; you will get a sample alert marked [DEMO].</li>
+      <li><strong>Go live:</strong> choose <em>Live</em> below and add your own Gemini, Claude or OpenAI API key. Checks use your key and are billed to your provider account.</li>
+      <li><strong>Pick what matters:</strong> under Notifications, choose which products are relevant to you.</li>
+    </ol>
+    <p class="small muted">Before you go live, read <a href="privacy.html" target="_blank">what data is sent where</a>. Cyber Radar is not antivirus software and does not scan your devices.</p>
+    <button id="dismissWelcome" class="primary">Got it</button>
+  </section>
+
   <section class="card">
     <h2>1. Mode</h2>
     <p class="muted">Start in <strong>Demo</strong> mode: fictional advisories and a simulated AI, no key or network needed. Switch to <strong>Live</strong> to monitor the official sources with your own AI key. Demo and live data are stored separately.</p>
@@ -26,11 +38,15 @@
     <p id="ksStatus"></p>
     <div id="ksDevice" class="subcard" hidden>
       <p class="muted small"><strong>Device protection (default).</strong> Keys are encrypted with AES-256-GCM using a key that is generated in this browser profile and cannot be exported. Automatic checks work unattended. Anyone with full access to your computer account could still use the extension. For extra protection, add a passphrase. Keys are then unusable until you unlock them once per browser session, and automatic checks pause while they are locked.</p>
-      <div class="inline wrap"><input id="pass1" type="password" autocomplete="new-password" placeholder="New passphrase (10+ characters)"><input id="pass2" type="password" autocomplete="new-password" placeholder="Repeat passphrase"><button id="enablePass">Require passphrase</button></div>
+      <div class="inline wrap"><input id="pass1" type="password" autocomplete="new-password" placeholder="New passphrase (10+ characters)" aria-label="New passphrase"><input id="pass2" type="password" autocomplete="new-password" placeholder="Repeat passphrase" aria-label="Repeat passphrase"><button id="enablePass">Require passphrase</button></div>
     </div>
     <div id="ksPass" class="subcard" hidden>
       <p class="muted small"><strong>Passphrase protection.</strong> The encryption key is derived from your passphrase (PBKDF2-SHA-256, 600,000 iterations) and never stored. After you unlock, it is kept in memory only until the browser closes.</p>
-      <div class="inline wrap"><input id="passUnlock" type="password" autocomplete="current-password" placeholder="Passphrase"><button id="unlock" class="primary">Unlock</button><button id="lock">Lock now</button><button id="disablePass">Remove passphrase</button></div>
+      <div class="inline wrap"><input id="passUnlock" type="password" autocomplete="current-password" placeholder="Current passphrase" aria-label="Current passphrase"><button id="unlock" class="primary">Unlock</button><button id="lock">Lock now</button><button id="disablePass">Remove passphrase</button></div>
+      <details><summary class="small">Change passphrase</summary>
+        <div class="inline wrap"><input id="passNew1" type="password" autocomplete="new-password" placeholder="New passphrase (10+ characters)" aria-label="New passphrase"><input id="passNew2" type="password" autocomplete="new-password" placeholder="Repeat new passphrase" aria-label="Repeat new passphrase"><button id="changePass">Change passphrase</button></div>
+        <p class="muted small">Enter your current passphrase in the field above as well.</p>
+      </details>
     </div>
   </section>
 
@@ -65,6 +81,8 @@
       </div></div>
     <button id="testNotification">Show a test notification</button>
   </section>
+
+  <p class="disclaimer"><a href="privacy.html" target="_blank">Privacy &amp; data use</a> · <a href="alert.html" target="_blank">Alerts</a> · <a href="trace.html" target="_blank">Execution trace</a></p>
 
   <script src="api.js"></script><script src="options.js"></script>
 </body></html>

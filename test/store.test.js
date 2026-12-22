@@ -145,14 +145,16 @@ test('settings can be reset to null', async () => {
   assert.equal(s.getSettings().llmProvider, null);
 });
 
-test('record retention drops raw records of settled incidents but keeps dedup keys and alerted evidence', async () => {
+test('record retention drops old raw records of settled incidents but keeps the newest per source, dedup keys and alerted evidence', async () => {
   const s = await memStore();
   s.tx(() => upsertRecord(s, kevRec(), opts));
+  s.tx(() => upsertRecord(s, { ...kevRec(), title: 'Updated statement' }, opts)); // a later revision of the same record
   s.tx(() => upsertRecord(s, { ...kevRec(), sourceRecordId: 'CVE-2099-7002', aliases: ['CVE-2099-7002'] }, opts));
   s.updateIncident('CVE-2099-7001', { state: 'informational' });
   s.updateIncident('CVE-2099-7002', { state: 'queued' });
   const removed = s.pruneRecords({ keepDays: 1, now: new Date(NOW.getTime() + 3 * 86400_000) });
   assert.equal(removed, 1);
+  assert.equal(s.db.prepare("SELECT COUNT(*) n FROM source_records WHERE incident_id = 'CVE-2099-7001'").get().n, 1);
   assert.equal(s.findIncidentByAliases(['CVE-2099-7001']), 'CVE-2099-7001');
   assert.equal(s.incidentRecords('CVE-2099-7002').length, 1);
 });

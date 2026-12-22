@@ -23,7 +23,7 @@ export function htmlToText(html) {
   return decodeEntities(String(html).slice(0, 2_000_000)
     .replace(/<(script|style|noscript|svg)[\s\S]*?<\/\1>/gi, ' ')
     .replace(/<br\s*\/?>|<\/(p|div|li|tr|h[1-6]|td|th)>/gi, '\n')
-    .replace(/<[^>]{0,2000}>/g, ' '))
+    .replace(/<\/?[a-z!?][^>]{0,2000}>/gi, ' ')) // '<' + letter only, so text like '< 2.1' survives
     .replace(/[ \t\f\v\r]+/g, ' ').replace(/\n\s*/g, '\n').trim();
 }
 
@@ -62,6 +62,14 @@ export function parseFeed(xml) {
   });
 }
 
+// US Eastern offset: EDT (4) from the second Sunday of March to the first
+// Sunday of November, otherwise EST (5). Day-level precision is enough here.
+function easternOffsetHours(y, mon, d) {
+  const nthSunday = (m, n) => { const first = new Date(Date.UTC(y, m, 1)).getUTCDay(); return 1 + ((7 - first) % 7) + 7 * (n - 1); };
+  const t = Date.UTC(y, mon, d);
+  return t >= Date.UTC(y, 2, nthSunday(2, 2)) && t < Date.UTC(y, 10, nthSunday(10, 1)) ? 4 : 5;
+}
+
 const MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
 // Tolerant date parsing; date-only strings are treated as UTC midnight.
 export function parseDate(s) {
@@ -72,13 +80,18 @@ export function parseDate(s) {
   if (m && MONTHS.includes(m[1].slice(0, 3).toLowerCase())) {
     const mon = MONTHS.indexOf(m[1].slice(0, 3).toLowerCase());
     let hour = m[4] ? Number(m[4]) % 12 + (m[6].toUpperCase() === 'PM' ? 12 : 0) : 0;
-    const offset = m[4] ? 5 : 0;
-    return new Date(Date.UTC(Number(m[3]), mon, Number(m[2]), hour + offset, m[5] ? Number(m[5]) : 0)).toISOString();
+    const [y, d, min] = [Number(m[3]), Number(m[2]), m[5] ? Number(m[5]) : 0];
+    return new Date(Date.UTC(y, mon, d, hour + (m[4] ? easternOffsetHours(y, mon, d) : 0), min)).toISOString();
   }
   // "21 Dec 2026"
   m = str.match(/^(\d{1,2}) ([A-Za-z]{3})[a-z]* (\d{4})$/);
   if (m && MONTHS.includes(m[2].toLowerCase())) return new Date(Date.UTC(Number(m[3]), MONTHS.indexOf(m[2].toLowerCase()), Number(m[1]))).toISOString();
   if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return new Date(`${str}T00:00:00Z`).toISOString();
+  // Zoneless ISO date-time (as in some vendor JSON): treat as UTC.
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(str)) { const t = Date.parse(`${str}Z`); return Number.isNaN(t) ? null : new Date(t).toISOString(); }
+  // Anything else must carry an explicit zone (ISO or RFC 822); a zoneless
+  // string would otherwise be read in the user's local time.
+  if (!/(Z|[+-]\d{2}:?\d{2}|\b(GMT|UTC|[ECMP][SD]T))\s*$/i.test(str)) return null;
   const t = Date.parse(str);
   return Number.isNaN(t) ? null : new Date(t).toISOString();
 }
