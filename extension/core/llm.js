@@ -422,6 +422,23 @@ export async function listModels(provider, apiKey, { timeoutMs = 15_000, fetchIm
   throw new LlmError('NOT_CONFIGURED', `Unknown LLM provider "${provider}"`);
 }
 
+// Sensible default model after a key is verified (the user can change it).
+// Prefers a fast, inexpensive, tool-capable model from the key's real list.
+const DEFAULT_MODEL_PREFERENCES = {
+  google: [/^gemini-[\d.]+-flash$/, /^gemini-[\d.]+-flash-lite$/, /^gemini-.*flash/],
+  anthropic: [/^claude-opus-5-5$/, /^claude-sonnet-5-5$/, /^claude-/],
+  openai: [/^gpt-5(\.\d+)?-mini$/, /^gpt-5(\.\d+)?$/, /^gpt-/],
+};
+const versionOf = (id) => (id.match(/(\d+(?:\.\d+)?)/)?.[1] ?? '0').split('.').map(Number);
+const newerFirst = (a, b) => { const [x, y] = [versionOf(a), versionOf(b)]; return (y[0] - x[0]) || ((y[1] ?? 0) - (x[1] ?? 0)); };
+export function pickDefaultModel(provider, models) {
+  for (const re of DEFAULT_MODEL_PREFERENCES[provider] ?? []) {
+    const hits = models.filter((m) => re.test(m) && !/preview|exp|image|tts|audio|embedding/i.test(m)).sort(newerFirst);
+    if (hits.length) return hits[0];
+  }
+  return null;
+}
+
 // --- factory --------------------------------------------------------------------
 
 // Status of each provider for the UI (never includes key material).

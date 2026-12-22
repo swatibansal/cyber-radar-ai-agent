@@ -7,7 +7,7 @@ import { createConfig } from './config.js';
 import { createRunner } from './runner.js';
 import { createApiRouter } from './api.js';
 import { createKeystore } from './keystore.js';
-import { createLlmClient, createMockClient, LlmError, PROVIDER_ORIGINS } from './llm.js';
+import { createLlmClient, createMockClient, LlmError, PROVIDER_ORIGINS, PROVIDER_LABELS, providerStatus, listModels } from './llm.js';
 import { scenarioFetcher, liveFetcher } from './sources/ingest.js';
 import { createHttp } from './sources/http.js';
 import { lookupCve } from './sources/adapters/nist-nvd.js';
@@ -22,6 +22,19 @@ export async function createController({ chrome, kv, session, sqlOptions = {}, f
   let current = null; // { mode, store, config, runner, persister }
 
   const hasHostPermission = (origin) => chrome.permissions.contains({ origins: [`${origin}/*`] });
+  // The chosen AI provider is global: the same keys serve demo and live mode.
+  const getProvider = async () => (await kv.get('llmProvider')) ?? null;
+  const setProvider = (id) => kv.set('llmProvider', id ?? null);
+
+  // Explain exactly which setup step is missing.
+  async function missingProviderMessage() {
+    const ks = await keystore.status();
+    const withKey = Object.entries(ks.providers).filter(([, p]) => p.hasKey);
+    if (!withKey.length) return 'Add an API key for Gemini, Claude or OpenAI in Settings.';
+    const noModel = withKey.find(([, p]) => !p.model);
+    if (noModel) return `Choose a model for ${PROVIDER_LABELS[noModel[0]]} in Settings.`;
+    return 'Select which AI provider to use in Settings.';
+  }
 
   async function open(mode) {
     if (current) { await current.persister.flush(); current.store.close(); }
@@ -37,8 +50,14 @@ export async function createController({ chrome, kv, session, sqlOptions = {}, f
     const deps = mode === 'demo'
       ? { createClient: async () => ({ client: createMockClient(), secrets: [] }), fetcherFor: (now) => scenarioFetcher(scenario, now), enrich: null }
       : {
+          resolveProvider: async () => {
+            const chosen = await getProvider();
+            const list = providerStatus((await keystore.status()).providers);
+            if (list.find((p) => p.id === chosen)?.configured) return chosen;
+            return list.find((p) => p.configured)?.id ?? null; // only one set up? use it
+          },
           createClient: async (provider) => {
-            if (!provider) throw new LlmError('NOT_CONFIGURED', 'Choose an AI provider in Settings.');
+            if (!provider) throw new LlmError('NOT_CONFIGURED', await missingProviderMessage());
             if (!(await hasHostPermission(PROVIDER_ORIGINS[provider]))) throw new LlmError('NOT_CONFIGURED', `Allow access to ${PROVIDER_ORIGINS[provider]} in Settings.`);
             const apiKey = await keystore.getKey(provider); // throws LOCKED in passphrase mode
             const model = await keystore.getModel(provider);
@@ -58,9 +77,12 @@ export async function createController({ chrome, kv, session, sqlOptions = {}, f
   }
 
   await open((await kv.get('mode')) ?? 'demo');
+  // One-time migration: the provider used to be a per-mode setting.
+  if ((await kv.get('llmProvider')) === undefined) await setProvider(current.store.getSettings().llmProvider ?? null);
 
   const router = createApiRouter({
-    store: () => current.store, config: () => current.config, runner: () => current.runner, keystore, hasHostPermission,
+    store: () => current.store, config: () => current.config, runner: () => current.runner, keystore, hasHostPermission, getProvider, setProvider,
+    listModelsImpl: (provider, apiKey) => listModels(provider, apiKey, { fetchImpl }),
     setMode: async (mode) => { if (mode !== current.mode) { await open(mode); await ensureSchedule(); } },
   });
 

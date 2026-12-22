@@ -44,7 +44,7 @@ export function createRunner({ store, config, deps, clock = () => new Date() }) 
     try {
       const now = clock();
       const settings = store.getSettings();
-      const provider = config.mockMode ? 'mock' : settings.llmProvider;
+      const provider = config.mockMode ? 'mock' : ((await deps.resolveProvider?.()) ?? settings.llmProvider ?? null);
       let client;
       try {
         const made = await deps.createClient(provider);

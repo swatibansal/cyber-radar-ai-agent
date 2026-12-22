@@ -149,6 +149,8 @@ test('BYOK: key requires host permission, is validated, stored encrypted, never 
     const saved = await api('POST', '/api/credentials/google', { apiKey: KEY });
     assert.equal(saved.status, 200);
     assert.equal(saved.data.provider.keyHint, '…WXYZ');
+    assert.equal(saved.data.provider.model, 'gemini-3.5-flash-lite', 'default model picked from the real list');
+    assert.equal(saved.data.selected, 'google', 'first configured provider is selected automatically');
     assert.equal((await api('PATCH', '/api/credentials/google', { model: 'gemini-3.5-flash-lite' })).status, 200);
     assert.equal((await api('PATCH', '/api/settings', { llmProvider: 'google' })).status, 200);
     for (const p of ['/api/status', '/api/credentials', '/api/settings']) assert.ok(!JSON.stringify((await api('GET', p)).data).includes(KEY), p);
@@ -171,6 +173,47 @@ test('BYOK: key requires host permission, is validated, stored encrypted, never 
   } finally {
     globalThis.fetch = origFetch;
   }
+});
+
+test('regression: key saved in demo mode is used after switching to live, with no extra provider/model step', async () => {
+  const KEY = 'AIzaREALLOOKINGkey0123456789abcdWXYZ';
+  const chrome = fakeChrome({ grantedOrigins: ['https://generativelanguage.googleapis.com/*'] });
+  const llmCalls = [];
+  const fetchImpl = async (url, init) => {
+    const u = new URL(url);
+    if (u.origin === 'https://generativelanguage.googleapis.com' && u.pathname === '/v1beta/models') {
+      return new Response(JSON.stringify({ models: ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.8-flash-preview'].map((n) => ({ name: `models/${n}`, supportedGenerationMethods: ['generateContent'] })) }));
+    }
+    if (u.origin === 'https://generativelanguage.googleapis.com') {
+      llmCalls.push({ path: u.pathname, key: init.headers['x-goog-api-key'] });
+      const chunk = { candidates: [{ content: { role: 'model', parts: [{ text: 'Check incomplete: sources unavailable.' }] }, finishReason: 'STOP' }], usageMetadata: { totalTokenCount: 5 } };
+      return new Response(`data: ${JSON.stringify(chunk)}\n\n`, { headers: { 'content-type': 'text/event-stream' } });
+    }
+    return new Response('busy', { status: 503 }); // official sources unreachable in this test
+  };
+  const { c, api } = await boot({ chrome, fetchImpl });
+  assert.equal(c.mode, 'demo');
+  const saved = await api('POST', '/api/credentials/google', { apiKey: KEY });
+  assert.equal(saved.data.provider.model, 'gemini-3.8-flash', 'newest stable flash model chosen by default');
+  assert.equal((await api('GET', '/api/settings')).data.settings.llmProvider, 'google');
+  await api('POST', '/api/mode', { mode: 'live' });
+  assert.equal((await api('GET', '/api/status')).data.settings.llmProvider, 'google', 'provider choice is global, not per mode');
+  const { data } = await api('POST', '/api/runs', { trigger: 'manual' });
+  await c.runner.wait(data.runId);
+  const run = (await api('GET', `/api/runs/${data.runId}`)).data;
+  assert.doesNotMatch(run.run.error ?? '', /LLM_NOT_CONFIGURED/);
+  assert.equal(run.run.status, 'incomplete'); // sources down -> honest incomplete, not all-clear
+  assert.equal(run.trace.find((e) => e.type === 'llm_request').data.provider, 'google');
+  assert.deepEqual(llmCalls[0], { path: '/v1beta/models/gemini-3.8-flash:streamGenerateContent', key: KEY });
+  assert.ok(!JSON.stringify(run.trace).includes(KEY));
+});
+
+test('missing setup is explained precisely', async () => {
+  const { c, api } = await boot();
+  await api('POST', '/api/mode', { mode: 'live' });
+  const { data } = await api('POST', '/api/runs', { trigger: 'manual' });
+  await c.runner.wait(data.runId);
+  assert.match((await api('GET', `/api/runs/${data.runId}`)).data.run.error, /Add an API key for Gemini, Claude or OpenAI/);
 });
 
 test('API rejects invalid settings, unknown routes and malformed review actions', async () => {

@@ -59,7 +59,7 @@ function providerCard(p, active, models) {
   const keyInput = el('input', { type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: p.keyHint ? `Replace key (current ${p.keyHint})` : 'Paste API key', 'aria-label': `${p.label} API key` });
   const modelSelect = el('select', { 'aria-label': `${p.label} model`, disabled: !models?.length },
     ...(models?.length ? models : p.model ? [p.model] : ['— add a key first —']).map((m) => el('option', { value: m, selected: m === p.model }, m)));
-  const status = p.configured ? `Ready · ${p.model} · key ${p.keyHint}` : p.keyHint ? `Key ${p.keyHint} saved — choose a model` : 'Not set up';
+  const status = p.configured ? `${active ? 'In use' : 'Ready'} · ${p.model} · key ${p.keyHint}` : p.keyHint ? `Key ${p.keyHint} saved — choose a model` : 'Not set up';
 
   const save = el('button', { class: 'primary', onclick: async () => {
     const apiKey = keyInput.value.trim();
@@ -68,8 +68,12 @@ function providerCard(p, active, models) {
     // Least privilege: access to the provider's API is granted only now, by you.
     const granted = await chrome.permissions.request({ origins: [`${PROVIDER_ORIGINS[p.id]}/*`] });
     if (!granted) return flash(`Access to ${PROVIDER_ORIGINS[p.id]} is needed to use ${p.label}.`, 'bad');
-    const r = await call(() => csaApi(`/api/credentials/${p.id}`, { method: 'POST', body: { apiKey } }), `${p.label} key verified and saved.`);
-    if (r) load({ [p.id]: r.data.models });
+    const r = await call(() => csaApi(`/api/credentials/${p.id}`, { method: 'POST', body: { apiKey } }));
+    if (!r) return;
+    const m = r.data.provider.model;
+    flash(m ? `${p.label} key verified. Using ${m}${r.data.selected === p.id ? ' — ready for live checks' : ''}. You can pick another model below.`
+      : `${p.label} key verified. Choose a model below to finish.`, m ? 'ok' : 'warn');
+    load({ [p.id]: r.data.models });
   } }, 'Verify & save key');
   const useModel = el('button', { onclick: async () => {
     const r = await call(() => csaApi(`/api/credentials/${p.id}`, { method: 'PATCH', body: { model: modelSelect.value } }), `Model set to ${modelSelect.value}.`);

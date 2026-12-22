@@ -4,7 +4,7 @@
 // token. The service worker only accepts messages from its own pages.
 import { validate } from './schema.js';
 import { SOURCES } from './sources/registry.js';
-import { providerStatus, PROVIDERS, PROVIDER_ORIGINS, MODEL_ID, listModels, LlmError } from './llm.js';
+import { providerStatus, PROVIDERS, PROVIDER_ORIGINS, PROVIDER_LABELS, MODEL_ID, listModels, LlmError, pickDefaultModel } from './llm.js';
 import { KeystoreError } from './keystore.js';
 
 const settingsSchema = {
@@ -27,7 +27,9 @@ const ID = /^[A-Za-z0-9_.:-]{1,200}$/;
 const ok = (data) => ({ status: 200, data });
 const err = (status, error, extra = {}) => ({ status, data: { error, ...extra } });
 
-// ctx: { store(), config(), runner(), keystore, hasHostPermission(origin), setMode(mode), listModelsImpl }
+// ctx: { store(), config(), runner(), keystore, hasHostPermission(origin), setMode(mode),
+//        getProvider(), setProvider(id|null), listModelsImpl }
+// The chosen provider is global (shared by demo and live), like the keys.
 export function createApiRouter(ctx) {
   const listModelsImpl = ctx.listModelsImpl ?? listModels;
 
@@ -44,13 +46,24 @@ export function createApiRouter(ctx) {
     const code = e instanceof LlmError ? e.code : 'PROVIDER_ERROR';
     return code === 'AUTH_ERROR' ? err(400, 'The provider rejected this API key.', { code }) : err(502, `Could not reach the provider (${code}). Try again.`, { code });
   };
+  // Settings as shown to pages: per-mode settings plus the global provider.
+  const settingsView = async () => ({ ...ctx.store().getSettings(), llmProvider: (await ctx.getProvider()) ?? null });
+  // After a key or model change: make sure a configured provider is selected.
+  async function autoSelect(changed) {
+    const list = (await providers()).list;
+    const chosen = await ctx.getProvider();
+    const current = list.find((p) => p.id === chosen);
+    if (current?.configured) return;
+    const pick = list.find((p) => p.id === changed && p.configured) ?? list.find((p) => p.configured);
+    await ctx.setProvider(pick?.id ?? null);
+  }
   const keystoreFailure = (e) => (e instanceof KeystoreError ? err(e.code === 'LOCKED' ? 423 : 400, e.message, { code: e.code }) : null);
 
   const routes = [
     ['GET', /^\/api\/status$/, async () => {
       const store = ctx.store();
       const p = await providers();
-      return ok({ mode: ctx.config().mode, settings: store.getSettings(), activeRunId: store.activeRun(), lastRun: runView(store.listRuns(1)[0]),
+      return ok({ mode: ctx.config().mode, settings: await settingsView(), activeRunId: store.activeRun(), lastRun: runView(store.listRuns(1)[0]),
         latestAlert: alertView(store.listAlerts(1)[0]), unread: store.unreadCount(), providers: p.list, keystore: p.keystore,
         lastScheduledRun: runView(store.lastRunByTrigger('scheduled')), checkIntervalMinutes: ctx.config().checkIntervalMinutes });
     }],
@@ -88,14 +101,19 @@ export function createApiRouter(ctx) {
       const out = ctx.store().reviewIncident(id, body.action, { note: body.note });
       return out ? ok({ ...out, history: ctx.store().reviewHistory(id) }) : err(409, 'Incident is not awaiting review');
     }],
-    ['GET', /^\/api\/settings$/, async () => ok({ settings: ctx.store().getSettings(), providers: (await providers()).list })],
+    ['GET', /^\/api\/settings$/, async () => ok({ settings: await settingsView(), providers: (await providers()).list })],
     ['PATCH', /^\/api\/settings$/, async (body) => {
       const problems = validate(settingsSchema, body ?? {});
       if (problems.length) return err(400, `Invalid settings: ${problems.join('; ')}`);
-      if (body.llmProvider && !(await providers()).list.find((p) => p.id === body.llmProvider)?.configured) {
-        return err(400, `Add an API key and choose a model for ${body.llmProvider} first.`);
+      const { llmProvider, ...rest } = body;
+      if (llmProvider !== undefined) {
+        if (llmProvider && !(await providers()).list.find((p) => p.id === llmProvider)?.configured) {
+          return err(400, `Add an API key and choose a model for ${PROVIDER_LABELS[llmProvider]} first.`);
+        }
+        await ctx.setProvider(llmProvider);
       }
-      return ok({ settings: ctx.store().patchSettings(body) });
+      if (Object.keys(rest).length) ctx.store().patchSettings(rest);
+      return ok({ settings: await settingsView() });
     }],
     ['POST', /^\/api\/mode$/, async (body) => {
       if (validate(modeSchema, body ?? {}).length) return err(400, 'mode must be demo or live');
@@ -114,10 +132,13 @@ export function createApiRouter(ctx) {
       let models;
       try { models = await listModelsImpl(provider, apiKey); } catch (e) { return llmFailure(e); }
       if (body.model && !models.includes(body.model)) return err(400, `Model ${body.model} is not available for this key.`, { models });
+      // Keep a still-valid model, else pick a sensible default the user can change.
       const current = await ctx.keystore.getModel(provider);
-      try { await ctx.keystore.saveKey(provider, apiKey, body.model ?? (models.includes(current) ? current : null)); }
+      const model = body.model ?? (models.includes(current) ? current : pickDefaultModel(provider, models));
+      try { await ctx.keystore.saveKey(provider, apiKey, model); }
       catch (e) { return keystoreFailure(e) ?? err(500, 'Could not store the key.'); }
-      return ok({ provider: (await providers()).list.find((p) => p.id === provider), models });
+      await autoSelect(provider);
+      return ok({ provider: (await providers()).list.find((p) => p.id === provider), models, selected: await ctx.getProvider() });
     }],
     ['GET', /^\/api\/credentials\/([a-z]+)\/models$/, async (_b, [provider]) => {
       if (!PROVIDERS.includes(provider)) return err(404, 'Unknown provider');
@@ -136,12 +157,13 @@ export function createApiRouter(ctx) {
       try { models = await listModelsImpl(provider, key); } catch (e) { return llmFailure(e); }
       if (!models.includes(body.model)) return err(400, `Model ${body.model} is not available for this key.`, { models });
       await ctx.keystore.setModel(provider, body.model);
-      return ok({ provider: (await providers()).list.find((p) => p.id === provider) });
+      await autoSelect(provider);
+      return ok({ provider: (await providers()).list.find((p) => p.id === provider), selected: await ctx.getProvider() });
     }],
     ['DELETE', /^\/api\/credentials\/([a-z]+)$/, async (_b, [provider]) => {
       if (!PROVIDERS.includes(provider)) return err(404, 'Unknown provider');
       await ctx.keystore.removeKey(provider);
-      if (ctx.store().getSettings().llmProvider === provider) ctx.store().patchSettings({ llmProvider: null });
+      if ((await ctx.getProvider()) === provider) { await ctx.setProvider(null); await autoSelect(null); }
       return ok({ provider: (await providers()).list.find((p) => p.id === provider) });
     }],
     ['POST', /^\/api\/keystore\/passphrase$/, async (body) => {
