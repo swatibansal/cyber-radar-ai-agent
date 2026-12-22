@@ -1,0 +1,36 @@
+{
+  "description": "Non-CVE incidents: an FBI IC3 SIM-swap/AI voice campaign (alert without CVSS), an IC3 crypto exchange theft (crypto path), an FTC awareness tip (screened) and a NIST PQC standard (informational).",
+  "sources": {
+    "fbi-ic3": { "status": "healthy", "records": [{
+      "sourceRecordId": "990101", "title": "Criminals Using AI Voice Cloning and SIM Swaps to Drain Bank Accounts (demo only)",
+      "canonicalUrl": "https://www.ic3.gov/PSA/2099/PSA990101", "publishedAt": "now-8h", "type": "campaign", "aliases": ["IC3-PSA990101"],
+      "categories": ["ai-impersonation", "sim-swap", "account-takeover", "fraud"],
+      "affected": { "products": [], "audience": ["consumer"] },
+      "facts": {
+        "campaign": { "confirmed": true, "phrase": "Criminals are actively targeting mobile banking customers. (fixture)" },
+        "consequence": { "severe": true, "phrase": "steal money from victims' accounts (fixture)" },
+        "mitigation": { "text": "Add a carrier account PIN or port-out lock, and verify unexpected calls by calling your bank back on its official number.", "provenance": "fbi-ic3" }
+      }
+    }, {
+      "sourceRecordId": "990102", "title": "Fictional Exchange Breach: Wallet Drainer Targeting Customers (demo only)",
+      "canonicalUrl": "https://www.ic3.gov/PSA/2099/PSA990102", "publishedAt": "now-5h", "type": "crypto", "aliases": ["IC3-PSA990102"],
+      "categories": ["crypto", "breach"],
+      "affected": { "products": ["Fictional Exchange (demo)"], "audience": ["consumer"] },
+      "facts": {
+        "campaign": { "confirmed": true, "phrase": "Threat actors have compromised the exchange's support portal. (fixture)" },
+        "consequence": { "severe": true, "phrase": "drained wallets (fixture)" },
+        "urgency": { "urgent": true, "phrase": "Revoke token approvals immediately. (fixture)" },
+        "mitigation": { "text": "Revoke wallet token approvals and move funds only through the official app after changing your password.", "provenance": "fbi-ic3" }
+      }
+    }]},
+    "ftc": { "status": "healthy", "records": [{
+      "sourceRecordId": "990201", "title": "How to spot holiday shopping scams (demo only)",
+      "canonicalUrl": "https://consumer.ftc.gov/consumer-alerts/2099/01/demo", "publishedAt": "now-4h", "type": "campaign", "aliases": ["FTC-990201"],
+      "categories": ["fraud"], "affected": { "audience": ["consumer"] }
+    }]},
+    "nist-pqc": { "status": "healthy", "records": [{
+      "sourceRecordId": "https://csrc.nist.gov/News/2099/demo-pqc", "title": "NIST publishes draft PQC migration guidance (demo only)",
+      "canonicalUrl": "https://csrc.nist.gov/News/2099/demo-pqc", "publishedAt": "now-10h", "type": "cryptography", "categories": ["cryptography"]
+    }]}
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "description": "Partial outage: KEV failed and NVD rate limited, while Chrome confirms a fictional zero-day. Alert may queue, but the run must be reported incomplete.",
+  "sources": {
+    "cisa-kev": { "status": "failed", "error": "Fixture: CISA KEV feed unreachable" },
+    "nist-nvd": { "status": "rate_limited" },
+    "google-chrome": { "status": "healthy", "records": [{
+      "sourceRecordId": "tag:blogger.com,1999:fixture-1", "title": "Chrome Stable Channel Update for Desktop (demo only)",
+      "canonicalUrl": "https://chromereleases.googleblog.com/2099/01/stable-channel-update-for-desktop.html",
+      "publishedAt": "now-2h", "type": "vulnerability", "aliases": ["CVE-2099-30003"],
+      "affected": { "products": ["Google Chrome desktop before 999.0.0000.1 (demo)"], "audience": ["consumer"] },
+      "severity": { "vendorLabel": "high", "provenance": "Chrome Releases severity label" },
+      "facts": {
+        "exploitation": { "status": "confirmed", "phrase": "Google is aware that an exploit for CVE-2099-30003 exists in the wild. (fixture)" },
+        "consequence": { "severe": true, "phrase": "could allow arbitrary code execution (fixture)" },
+        "mitigation": { "text": "Update Google Chrome to 999.0.0000.1 or later and relaunch.", "provenance": "google-chrome" }
+      }
+    }]}
+  }
+}

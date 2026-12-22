@@ -1,0 +1,10 @@
+{"DocumentTitle":{"Value":"December 2026 Security Updates"},"Vulnerability":[
+{"CVE":"CVE-2099-4101","Title":{"Value":"Windows Graphics Component Remote Code Execution Vulnerability"},"RevisionHistory":[{"Date":"2026-12-19T08:00:00"}],
+ "Threats":[{"Type":1,"Description":{"Value":"Publicly Disclosed:No;Exploited:Yes;Latest Software Release:Exploitation Detected"}},{"Type":3,"Description":{"Value":"Critical"}}],
+ "CVSSScoreSets":[{"BaseScore":8.8,"Vector":"CVSS:3.1/AV:N"}],"Remediations":[{"Type":2,"Description":{"Value":"5099999"},"URL":"https://catalog.update.microsoft.com/"}]},
+{"CVE":"CVE-2099-4102","Title":{"Value":"Azure Example Service Elevation of Privilege Vulnerability"},"RevisionHistory":[{"Date":"2026-12-18T08:00:00"}],
+ "Threats":[{"Type":1,"Description":{"Value":"Publicly Disclosed:No;Exploited:No;Latest Software Release:Exploitation Less Likely"}},{"Type":3,"Description":{"Value":"Critical"}}],
+ "CVSSScoreSets":[{"BaseScore":9.8}],"Remediations":[]},
+{"CVE":"CVE-2099-4103","Title":{"Value":"Windows Notepad Information Disclosure"},"RevisionHistory":[{"Date":"2026-12-19T08:00:00"}],
+ "Threats":[{"Type":1,"Description":{"Value":"Exploited:No"}},{"Type":3,"Description":{"Value":"Important"}}],"CVSSScoreSets":[{"BaseScore":5.5}]},
+{"CVE":"CVE-2099-4104","Title":{"Value":"Old exploited issue"},"RevisionHistory":[{"Date":"2026-10-01T08:00:00"}],"Threats":[{"Type":1,"Description":{"Value":"Exploited:Yes"}}]}]}

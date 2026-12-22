@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0"><channel><title>MSRC Security Update Guide</title>
+<item><Revision>1.0000000000</Revision><guid isPermaLink="false">CVE-2099-4001</guid><link>https://msrc.microsoft.com/update-guide/vulnerability/CVE-2099-4001</link><category>CVE</category><title>CVE-2099-4001 Windows Kernel Elevation of Privilege Vulnerability</title><description>Elevation of privilege in the Windows kernel.</description><pubDate>Tue, 15 Dec 2026 08:00:00 -0800</pubDate></item>
+<item><Revision>1.0000000000</Revision><guid isPermaLink="false">CVE-2099-4002</guid><link>https://msrc.microsoft.com/update-guide/vulnerability/CVE-2099-4002</link><category>CVE</category><title>Chromium CVE-2099-4002: Use after free in Ruby in Google Chrome</title><description>This CVE was assigned by Chrome. Microsoft Edge ingests Chromium.</description><pubDate>Fri, 18 Dec 2026 08:00:00 -0800</pubDate></item>
+</channel></rss>

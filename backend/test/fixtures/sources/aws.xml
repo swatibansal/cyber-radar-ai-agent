@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0"><channel><title>Latest Bulletins</title>
+<item><link>https://aws.amazon.com/security/security-bulletins/rss/2099-001-aws/</link><guid isPermaLink="false">abc123</guid><title>CVE-2099-5001 - Privilege Escalation in Example AWS Agent</title><description>&lt;p&gt;&lt;b&gt;Bulletin ID:&lt;/b&gt; 2099-001-AWS&lt;br&gt; &lt;b&gt;Publication Date:&lt;/b&gt; 12/17/2026&lt;/p&gt;&lt;p&gt;We recommend customers upgrade to version 2.1 or later.&lt;/p&gt;</description><pubDate>Thu, 17 Dec 2026 19:50:02 +0000</pubDate><author>aws@amazon.com</author></item>
+</channel></rss>

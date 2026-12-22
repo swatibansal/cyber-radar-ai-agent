@@ -1,0 +1,26 @@
+{
+  "description": "Canonical demo: one fictional KEV-listed CVE (CVE-2099-12345) with NVD CVSS 9.8. Expect 5 LLM calls and one queued demo alert.",
+  "sources": {
+    "cisa-kev": { "status": "healthy", "records": [{
+      "sourceRecordId": "CVE-2099-12345",
+      "title": "Example Vendor Example Product: Remote Code Execution Vulnerability (demo only)",
+      "canonicalUrl": "https://www.cisa.gov/known-exploited-vulnerabilities-catalog?search_api_fulltext=CVE-2099-12345",
+      "publishedAt": "now-6h", "type": "vulnerability", "aliases": ["CVE-2099-12345"],
+      "affected": { "products": ["Example Product (demo)"], "audience": ["consumer"] },
+      "facts": {
+        "exploitation": { "status": "confirmed", "phrase": "Listed in CISA KEV (fixture)" },
+        "urgency": { "urgent": true, "phrase": "CISA remediation due date (fixture)" },
+        "consequence": { "severe": true, "phrase": "allows remote code execution (fixture)" },
+        "mitigation": { "text": "Apply the vendor-recommended update.", "provenance": "cisa-kev" }
+      },
+      "excerpt": "Fictional test fixture. Not a real vulnerability."
+    }]},
+    "nist-nvd": { "status": "healthy", "records": [{
+      "sourceRecordId": "CVE-2099-12345", "title": "CVE-2099-12345: fictional remote code execution (demo only)",
+      "canonicalUrl": "https://nvd.nist.gov/vuln/detail/CVE-2099-12345",
+      "publishedAt": "now-1d", "updatedAt": "now-6h", "type": "vulnerability", "aliases": ["CVE-2099-12345"],
+      "severity": { "cvss": 9.8, "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", "provenance": "NVD (fixture)" },
+      "excerpt": "Fictional test fixture."
+    }]}
+  }
+}
