@@ -1,32 +1,20 @@
-// Shared by the service worker and extension pages. The pairing token is a
-// local bootstrap credential stored in chrome.storage.local; LLM keys never
-// reach the extension.
-const CSA_API = 'http://127.0.0.1:8787';
-
-class BackendError extends Error {
+// Shared by extension pages. All data lives in the service worker; pages ask
+// it through runtime messages. API keys typed into Settings are sent once to
+// the worker (in-process IPC, never the network) and encrypted there.
+class ApiError extends Error {
   constructor(message, status, body) { super(message); this.status = status; this.body = body; }
 }
 
 async function csaApi(path, { method = 'GET', body } = {}) {
-  const { pairingToken } = await chrome.storage.local.get('pairingToken');
-  if (!pairingToken) throw new BackendError('Pairing token not set. Open the popup settings.', 0);
   let res;
-  try {
-    res = await fetch(`${CSA_API}${path}`, {
-      method,
-      headers: { authorization: `Bearer ${pairingToken}`, ...(body ? { 'content-type': 'application/json' } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-  } catch {
-    throw new BackendError('Backend offline (http://127.0.0.1:8787). Start it with npm start.', 0);
-  }
-  let data = null;
-  try { data = await res.json(); } catch { /* non-JSON */ }
-  if (!res.ok && res.status !== 409) throw new BackendError(data?.error || `Backend error ${res.status}`, res.status, data);
-  return { status: res.status, data };
+  try { res = await chrome.runtime.sendMessage({ type: 'api', method, path, body: body ?? null }); }
+  catch { throw new ApiError('The extension is starting up. Try again in a moment.', 0); }
+  if (!res || res.error && res.status == null) throw new ApiError(res?.error ?? 'No response from the extension', 0);
+  if (res.status >= 400 && res.status !== 409) throw new ApiError(res.data?.error || `Error ${res.status}`, res.status, res.data);
+  return res;
 }
 
-// Safe DOM helper: text only, never innerHTML.
+// Safe DOM helper: text only, no HTML parsing.
 function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {

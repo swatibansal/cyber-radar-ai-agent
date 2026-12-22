@@ -1,30 +1,41 @@
 <!doctype html>
-<html><head><meta charset="utf-8"><title>Settings — Cybersecurity Intelligence Agent</title><link rel="stylesheet" href="styles.css"></head>
+<html><head><meta charset="utf-8"><title>Settings — Cyber Radar</title><link rel="stylesheet" href="styles.css"></head>
 <body class="page settings-page">
   <header class="topbar">
     <img src="icons/icon48.png" alt="" width="36" height="36">
-    <div class="grow"><h1>Settings</h1><div class="muted">Cybersecurity Intelligence Agent</div></div>
+    <div class="grow"><h1>Settings</h1><div class="muted">Cyber Radar — Security Intelligence Agent</div></div>
     <span id="mode" class="pill"></span>
   </header>
   <div id="flash" class="flash" role="status" aria-live="polite" hidden></div>
 
   <section class="card">
-    <h2>1. Connect to the local backend</h2>
-    <p class="muted">Paste <code>LOCAL_PAIRING_TOKEN</code> from <code>backend/.env</code>. Then set <code>EXTENSION_ORIGIN</code> in that file to the value below and restart the backend.</p>
-    <div class="field"><label for="token">Pairing token</label>
-      <div class="inline"><input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="Paste pairing token"><button id="saveToken" class="primary">Save</button></div></div>
-    <div class="field"><label>Extension origin</label><div class="inline"><code id="origin"></code><button id="copyOrigin">Copy</button></div></div>
-    <p id="backendStatus" class="small"></p>
+    <h2>1. Mode</h2>
+    <p class="muted">Start in <strong>Demo</strong> mode: fictional advisories and a simulated AI, no key or network needed. Switch to <strong>Live</strong> to monitor the official sources with your own AI key. Demo and live data are stored separately.</p>
+    <div class="inline wrap"><label class="check"><input type="radio" name="mode" value="demo"> Demo (no key needed)</label><label class="check"><input type="radio" name="mode" value="live"> Live (uses your API key)</label></div>
+    <p id="modeStatus" class="small"></p>
   </section>
 
   <section class="card">
-    <h2>2. AI provider</h2>
-    <p class="muted">Choose one provider, paste its API key and pick a model. The key is sent once, over the local authenticated connection, to the backend on this computer. The backend checks it with the provider (listing models is free) and keeps it in an owner-only file. The extension never stores, displays or logs the key; only its last four characters are shown afterwards.</p>
+    <h2>2. AI provider (bring your own key)</h2>
+    <p class="muted">Paste an API key for one provider and pick a model. The key is checked by listing the provider's models, which is free. It is then encrypted on this device, sent only to that provider's API, and never synced, logged or shown again; only its last four characters are displayed. Tip: create a dedicated key with a spending limit.</p>
     <div id="providers" class="providers"></div>
   </section>
 
   <section class="card">
-    <h2>3. Automatic checks</h2>
+    <h2>3. Key protection</h2>
+    <p id="ksStatus"></p>
+    <div id="ksDevice" class="subcard" hidden>
+      <p class="muted small"><strong>Device protection (default).</strong> Keys are encrypted with AES-256-GCM using a key that is generated in this browser profile and cannot be exported. Automatic checks work unattended. Anyone with full access to your computer account could still use the extension. For extra protection, add a passphrase. Keys are then unusable until you unlock them once per browser session, and automatic checks pause while they are locked.</p>
+      <div class="inline wrap"><input id="pass1" type="password" autocomplete="new-password" placeholder="New passphrase (10+ characters)"><input id="pass2" type="password" autocomplete="new-password" placeholder="Repeat passphrase"><button id="enablePass">Require passphrase</button></div>
+    </div>
+    <div id="ksPass" class="subcard" hidden>
+      <p class="muted small"><strong>Passphrase protection.</strong> The encryption key is derived from your passphrase (PBKDF2-SHA-256, 600,000 iterations) and never stored. After you unlock, it is kept in memory only until the browser closes.</p>
+      <div class="inline wrap"><input id="passUnlock" type="password" autocomplete="current-password" placeholder="Passphrase"><button id="unlock" class="primary">Unlock</button><button id="lock">Lock now</button><button id="disablePass">Remove passphrase</button></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>4. Automatic checks</h2>
     <div class="grid2">
       <div>
         <label class="switch big"><input id="monitoring" type="checkbox"><span>Run checks automatically</span></label>
@@ -43,7 +54,7 @@
   </section>
 
   <section class="card">
-    <h2>4. Notifications</h2>
+    <h2>5. Notifications</h2>
     <label class="switch big"><input id="notify" type="checkbox"><span>Notify me about new verified critical risks</span></label>
     <div class="field"><label>Relevant to me</label>
       <div class="inline wrap" id="audiences">

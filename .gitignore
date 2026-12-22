@@ -1,6 +1,7 @@
 node_modules/
-backend/.env
-backend/data/
+.env
+data/
+backend/
 *.db
 *.db-wal
 *.db-shm

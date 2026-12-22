@@ -1,18 +1,31 @@
 {
   "manifest_version": 3,
-  "name": "Cybersecurity Intelligence Agent",
-  "version": "0.1.0",
-  "description": "Notifies you only about new, verified, actionable critical security risks from official sources. Local prototype.",
+  "name": "Cyber Radar \u2014 Security Intelligence Agent",
+  "version": "0.2.0",
+  "description": "Bring-your-own-key agent that alerts you only about new, verified, actionable critical security risks from official sources.",
   "permissions": [
     "alarms",
     "notifications",
     "storage"
   ],
   "host_permissions": [
-    "http://127.0.0.1:8787/*"
+    "https://www.cisa.gov/*",
+    "https://services.nvd.nist.gov/*",
+    "https://csrc.nist.gov/*",
+    "https://www.ic3.gov/*",
+    "https://consumer.ftc.gov/*",
+    "https://www.investor.gov/*",
+    "https://ofac.treasury.gov/*",
+    "https://support.apple.com/*",
+    "https://chromereleases.googleblog.com/*",
+    "https://source.android.com/*",
+    "https://api.msrc.microsoft.com/*",
+    "https://aws.amazon.com/*",
+    "https://api.github.com/*"
   ],
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "background.js",
+    "type": "module"
   },
   "action": {
     "default_popup": "popup.html",
@@ -28,10 +41,16 @@
     "128": "icons/icon128.png"
   },
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'none'; connect-src http://127.0.0.1:8787"
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
   },
   "options_ui": {
     "page": "options.html",
     "open_in_tab": true
-  }
+  },
+  "optional_host_permissions": [
+    "https://api.openai.com/*",
+    "https://api.anthropic.com/*",
+    "https://generativelanguage.googleapis.com/*"
+  ],
+  "minimum_chrome_version": "120"
 }

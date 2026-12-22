@@ -18,21 +18,20 @@ async function render() {
   try {
     status = (await csaApi('/api/status')).data;
   } catch (err) {
-    $('sub').textContent = 'Backend offline';
-    $('mode').textContent = 'OFFLINE';
-    $('mode').className = 'pill bad';
-    $('setup').hidden = false;
-    $('setupText').textContent = err.message;
+    $('sub').textContent = err.message;
     $('runNow').disabled = true;
     return;
   }
   const s = status.settings;
-  const provider = status.providers.find((p) => p.id === (s.llmProvider || status.defaultLlmProvider));
-  const needsProvider = status.mode !== 'mock' && !provider?.configured;
-  $('setup').hidden = !needsProvider;
-  if (needsProvider) $('setupText').textContent = 'Add an API key for Gemini, Claude or OpenAI and choose a model to start live checks.';
+  const provider = status.providers.find((p) => p.id === s.llmProvider);
+  const locked = status.mode !== 'mock' && status.keystore.locked;
+  const needsProvider = status.mode !== 'mock' && (!provider?.configured || locked);
+  $('setup').hidden = !needsProvider && status.mode !== 'mock';
+  $('setupText').textContent = status.mode === 'mock' ? 'Demo mode: fictional advisories and a simulated AI. Switch to Live in Settings and add your own Gemini, Claude or OpenAI key.'
+    : locked ? 'Your keys are locked. Unlock them in Settings to resume checks.'
+    : 'Add an API key for Gemini, Claude or OpenAI and choose a model to start live checks.';
 
-  $('mode').textContent = status.mode === 'mock' ? 'DEMO DATA' : 'LIVE';
+  $('mode').textContent = status.mode === 'mock' ? 'DEMO' : 'LIVE';
   $('mode').className = `pill ${status.mode === 'mock' ? 'warn' : 'ok'}`;
   $('sub').textContent = status.activeRunId ? 'A check is running…' : s.monitoringEnabled ? 'Monitoring on' : 'Monitoring paused';
   $('runNow').disabled = Boolean(status.activeRunId) || needsProvider;

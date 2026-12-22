@@ -42,7 +42,6 @@ async function init() {
       const { data } = await csaApi(`/api/alerts/${encodeURIComponent(id)}`);
       renderDetail(data.alert);
       await csaApi(`/api/alerts/${encodeURIComponent(id)}/read`, { method: 'POST' });
-      chrome.runtime.sendMessage({ type: 'refresh' });
     }
     const { data } = await csaApi('/api/alerts');
     $('history').replaceChildren(...data.alerts.map((a) => el('li', { class: a.readAt ? '' : 'unread' },

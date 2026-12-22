@@ -9,20 +9,46 @@ function flash(text, cls = 'ok') {
 }
 const call = async (fn, okText) => { try { const r = await fn(); if (okText) flash(okText); return r; } catch (err) { flash(err.message, 'bad'); return null; } };
 
-$('origin').textContent = `chrome-extension://${chrome.runtime.id}`;
-$('copyOrigin').addEventListener('click', async () => { await navigator.clipboard.writeText($('origin').textContent); flash('Copied extension origin.'); });
+// --- mode -----------------------------------------------------------------------
+for (const r of document.querySelectorAll('input[name=mode]')) {
+  r.addEventListener('change', async (e) => {
+    await call(() => csaApi('/api/mode', { method: 'POST', body: { mode: e.target.value } }), e.target.value === 'live' ? 'Live mode on.' : 'Demo mode on.');
+    load();
+  });
+}
 
-$('saveToken').addEventListener('click', async () => {
-  const v = $('token').value.trim();
-  $('token').value = '';
-  if (v.length < 24) return flash('That pairing token looks too short.', 'bad');
-  await chrome.storage.local.set({ pairingToken: v });
-  await chrome.runtime.sendMessage({ type: 'scheduleChanged' });
-  flash('Pairing token saved.');
+// --- key protection --------------------------------------------------------------
+$('enablePass').addEventListener('click', async () => {
+  const a = $('pass1').value, b = $('pass2').value;
+  $('pass1').value = ''; $('pass2').value = '';
+  if (a !== b) return flash('Passphrases do not match.', 'bad');
+  await call(() => csaApi('/api/keystore/passphrase', { method: 'POST', body: { passphrase: a } }), 'Passphrase protection enabled.');
+  load();
+});
+$('unlock').addEventListener('click', async () => {
+  const p = $('passUnlock').value; $('passUnlock').value = '';
+  await call(() => csaApi('/api/keystore/unlock', { method: 'POST', body: { passphrase: p } }), 'Unlocked until the browser closes.');
+  load();
+});
+$('lock').addEventListener('click', async () => { await call(() => csaApi('/api/keystore/lock', { method: 'POST' }), 'Locked.'); load(); });
+$('disablePass').addEventListener('click', async () => {
+  const p = $('passUnlock').value; $('passUnlock').value = '';
+  if (!p) return flash('Enter your current passphrase to remove it.', 'bad');
+  await call(() => csaApi('/api/keystore/passphrase', { method: 'DELETE', body: { passphrase: p } }), 'Back to device protection.');
   load();
 });
 
+function renderKeystore(ks) {
+  $('ksDevice').hidden = ks.mode !== 'device';
+  $('ksPass').hidden = ks.mode !== 'passphrase';
+  $('ksStatus').textContent = ks.mode === 'device' ? 'Keys are encrypted on this device.' : ks.locked ? 'Locked — enter your passphrase to use your keys. Automatic checks are paused.' : 'Unlocked for this browser session.';
+  $('ksStatus').className = ks.mode === 'passphrase' && ks.locked ? 'warn' : 'ok';
+  $('unlock').hidden = !ks.locked;
+  $('lock').hidden = ks.locked;
+}
+
 // --- providers -------------------------------------------------------------------
+const PROVIDER_ORIGINS = { openai: 'https://api.openai.com', anthropic: 'https://api.anthropic.com', google: 'https://generativelanguage.googleapis.com' };
 const PROVIDER_HELP = {
   google: 'Create a key in Google AI Studio.',
   anthropic: 'Create a key in the Claude Console.',
@@ -33,13 +59,15 @@ function providerCard(p, active, models) {
   const keyInput = el('input', { type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: p.keyHint ? `Replace key (current ${p.keyHint})` : 'Paste API key', 'aria-label': `${p.label} API key` });
   const modelSelect = el('select', { 'aria-label': `${p.label} model`, disabled: !models?.length },
     ...(models?.length ? models : p.model ? [p.model] : ['— add a key first —']).map((m) => el('option', { value: m, selected: m === p.model }, m)));
-  const status = p.configured ? `Ready · ${p.model} · key ${p.keyHint} (${p.source === 'saved' ? 'saved here' : 'from backend .env'})`
-    : p.keyHint ? `Key ${p.keyHint} saved — choose a model` : 'Not set up';
+  const status = p.configured ? `Ready · ${p.model} · key ${p.keyHint}` : p.keyHint ? `Key ${p.keyHint} saved — choose a model` : 'Not set up';
 
   const save = el('button', { class: 'primary', onclick: async () => {
     const apiKey = keyInput.value.trim();
     keyInput.value = ''; // never keep the key in the page
     if (!apiKey) return flash('Paste a key first.', 'bad');
+    // Least privilege: access to the provider's API is granted only now, by you.
+    const granted = await chrome.permissions.request({ origins: [`${PROVIDER_ORIGINS[p.id]}/*`] });
+    if (!granted) return flash(`Access to ${PROVIDER_ORIGINS[p.id]} is needed to use ${p.label}.`, 'bad');
     const r = await call(() => csaApi(`/api/credentials/${p.id}`, { method: 'POST', body: { apiKey } }), `${p.label} key verified and saved.`);
     if (r) load({ [p.id]: r.data.models });
   } }, 'Verify & save key');
@@ -52,8 +80,8 @@ function providerCard(p, active, models) {
     if (r) load({ [p.id]: r.data.models });
   } }, 'Load models');
   const remove = el('button', { class: 'danger', onclick: async () => {
-    if (p.source !== 'saved') return flash('This key comes from backend/.env; remove it there.', 'warn');
     await call(() => csaApi(`/api/credentials/${p.id}`, { method: 'DELETE' }), `${p.label} key removed.`);
+    await chrome.permissions.remove({ origins: [`${PROVIDER_ORIGINS[p.id]}/*`] });
     load();
   } }, 'Remove key');
   const choose = el('input', { type: 'radio', name: 'provider', value: p.id, checked: active, disabled: !p.configured, onchange: async () => {
@@ -65,7 +93,7 @@ function providerCard(p, active, models) {
     el('div', { class: 'row' }, el('label', { class: 'provider-name' }, choose, ` ${p.label}`), el('span', { class: `small ${p.configured ? 'ok' : 'muted'}`, text: status })),
     el('p', { class: 'muted small', text: PROVIDER_HELP[p.id] }),
     el('div', { class: 'inline' }, keyInput, save),
-    el('div', { class: 'inline' }, modelSelect, p.keyHint ? loadModels : null, p.keyHint ? useModel : null, p.source === 'saved' ? remove : null),
+    el('div', { class: 'inline' }, modelSelect, p.keyHint ? loadModels : null, p.keyHint ? useModel : null, p.keyHint ? remove : null),
     p.problem ? el('p', { class: 'small warn', text: p.problem }) : null);
 }
 
@@ -115,18 +143,15 @@ $('testNotification').addEventListener('click', async () => {
 async function load(models = {}) {
   let status;
   try { status = (await csaApi('/api/status')).data; }
-  catch (err) {
-    $('backendStatus').textContent = err.message;
-    $('backendStatus').className = 'small bad';
-    $('providers').replaceChildren(el('p', { class: 'muted', text: 'Connect to the backend first.' }));
-    return;
-  }
-  $('backendStatus').textContent = 'Connected to the backend.';
-  $('backendStatus').className = 'small ok';
-  $('mode').textContent = status.mode === 'mock' ? 'DEMO DATA (MOCK_MODE=true)' : 'LIVE';
-  $('mode').className = `pill ${status.mode === 'mock' ? 'warn' : 'ok'}`;
+  catch (err) { flash(err.message, 'bad'); return; }
+  const demo = status.mode === 'mock';
+  $('mode').textContent = demo ? 'DEMO DATA' : 'LIVE';
+  $('mode').className = `pill ${demo ? 'warn' : 'ok'}`;
+  for (const r of document.querySelectorAll('input[name=mode]')) r.checked = (r.value === 'demo') === demo;
+  $('modeStatus').textContent = demo ? 'Demo mode: alerts are fictional and labelled [DEMO].' : 'Live mode: monitoring official sources with your AI provider.';
+  renderKeystore(status.keystore);
   const s = status.settings;
-  const active = s.llmProvider || status.defaultLlmProvider;
+  const active = s.llmProvider;
   $('providers').replaceChildren(...status.providers.map((p) => providerCard(p, p.id === active, models[p.id])));
   $('notify').checked = s.notifications === 'critical';
   for (const box of $('audiences').querySelectorAll('input')) box.checked = s.audiences.includes(box.value);

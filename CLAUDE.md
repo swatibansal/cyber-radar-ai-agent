@@ -1,5 +1,7 @@
 # CLAUDE.md — Cybersecurity Intelligence Agent
 
+> **Design change (2026-12-22, owner decision): standalone BYOK extension.** The product is now a self-contained Chrome MV3 extension in which users bring their own LLM key (Gemini, Claude or OpenAI). There is no local Node.js backend. The agent loop, tools, policy, source adapters and SQLite store (sql.js/WebAssembly) run in the service worker. Sections 3, 4, 8, 9 and 10A below reflect this. Everything else (explicit loop, tool contracts, evidence model, policy, dedup, honest coverage) is unchanged. Current status lives in `PROGRESS.md`.
+
 ## 1. Project goal and working agreement
 
 Build a Chrome extension that monitors verified cybersecurity threats and notifies the user only when a new, actionable critical risk is identified. This is a hands-on exercise in building an LLM agent from scratch and a foundation for a publicly distributable, evidence-driven consumer security product. Do not confuse a working local prototype with a production service.
@@ -32,68 +34,58 @@ The developer is an experienced enterprise software engineer learning agent inte
 
 ```mermaid
 flowchart TD
-  UI[Chrome popup / trace page] --> SW[MV3 service worker]
-  AL[Chrome alarm: 240 min] --> SW
-  SW -->|start run / poll status| API[Local Node.js API]
-  API --> LOOP[Explicit agent loop]
-  LOOP <-->|full messages / assistant response| LLM[OpenAI Chat Completions]
+  UI[Popup / Settings / Trace / Alerts pages] -->|runtime messages| SW[MV3 service worker - ES module]
+  AL[chrome.alarms: 240 min default] --> SW
+  SW --> API[In-extension API router]
+  API --> RUN[Runner: prefetch + bounded sessions]
+  RUN --> LOOP[Explicit agent loop]
+  LOOP <-->|full messages, streamed reply| LLM[User's provider: Gemini / Claude / OpenAI]
   LOOP --> REG[Tool registry + schema validation]
-  REG --> FETCH[fetch_security_advisories: source registry]
-  REG --> VERIFY[verify_threat: official evidence]
+  REG --> FETCH[fetch_security_advisories]
+  REG --> VERIFY[verify_threat]
   REG --> HIST[check_alert_history]
   REG --> SEND[send_notification: policy gate + outbox]
-  HIST --> STORE[SQLite state]
+  RUN --> SRC[Source adapters via safe fetch]
+  HIST --> STORE[SQLite via sql.js WASM, persisted to IndexedDB]
   SEND --> STORE
   LOOP --> STORE
-  SW -->|poll pending outbox| STOREAPI[Local API]
-  STOREAPI --> STORE
+  SW --> KS[Keystore: AES-GCM, non-extractable device key or passphrase]
   SW --> NOTIFY[chrome.notifications.create]
-  SW -->|ack accepted notification| API
 ```
 
-Use a small Node.js (current supported LTS) backend with Express, the OpenAI JavaScript SDK, Ajv for JSON Schema validation, native `fetch`, and Node's built-in test runner. Use JavaScript ESM, plain HTML/CSS/JS and SQLite for durable state (use a supported Node SQLite driver and migrations; enable WAL, foreign keys, busy timeout and transactions). No React or build pipeline initially. A small in-memory store is permitted for milestone 1 fixtures only. Keep API keys on the backend in `.env`; never ship them in an extension bundle or put them in trace logs.
+Plain JavaScript ESM, no build pipeline, no frameworks, no remotely hosted code. Runtime pieces inside `extension/`:
+- **SQLite** through vendored sql.js (WebAssembly, MIT). It runs in memory and is persisted as bytes to IndexedDB after each committed transaction (debounced) and at run end. The SQL schema, unique constraints, transactions, leases and migrations are the same as the original backend. Demo and live data use separate databases.
+- **LLM adapters** use plain `fetch` with **streaming** (SSE). There's no SDK bundling. Chrome stops a service worker whose fetch response takes more than 30 s to *arrive*; a stream starts within seconds. During a run the worker calls a cheap extension API every 20 s, which resets the 30 s idle timer. Each provider key is sent only to its own API origin.
+- **Validation** uses a small JSON Schema subset validator. Ajv cannot run here because the extension CSP forbids `new Function`. **Hashing** uses a small synchronous SHA-256 (`crypto.subtle.digest` is async).
+- **Pages are thin.** They send `{method, path, body}` messages to the worker, which owns all state. The worker accepts messages only from its own pages. There are no content scripts and no `externally_connectable`.
 
-The extension schedules checks and invokes the backend. The backend executes the agent and queues alerts; only the extension can invoke Chrome's notification API. The backend returns a run ID immediately (HTTP 202), so the browser service worker need not survive the entire LLM execution. Persist backend run status and trace events. The service worker polls using an additional temporary alarm and resumes pending runs when restarted. A popup is not required to remain open.
+**Key storage (BYOK).** Keys are captured in password fields on the Settings page and passed by in-process message to the worker. They're encrypted with AES-256-GCM, bound to their provider via additional authenticated data, and stored in IndexedDB. Two modes:
+- **Device (default):** the AES key is a non-extractable WebCrypto key generated in the profile. This supports unattended scheduled checks.
+- **Passphrase:** the key is derived with PBKDF2-SHA-256 (600,000 iterations) and never stored. After unlocking, it's kept only in memory-only `chrome.storage.session`. Scheduled checks pause while locked and report `KEYS_LOCKED`.
 
-**Limitation:** Chrome alarms are best-effort; they can be delayed, do not wake a sleeping device, and do not provide reliable monitoring when Chrome or the backend is closed. This MVP is not a 24/7 security service. Phase 2 can run with a local scheduler while the host is up; reliable always-on monitoring ultimately needs a hosted scheduler/backend as specified in Section 10A.
+Keys never go into `chrome.storage.sync`, localStorage, URLs, logs, traces or notifications. The UI shows only the last four characters. A key is validated by listing the provider's models (no tokens). Host access to each provider API is an `optional_host_permission`, requested when the user saves a key and removed when the key is removed.
 
-## 4. Suggested structure
+**Limitations.** Chrome alarms are best-effort; they don't fire while the device sleeps or Chrome is closed. Anyone with full access to the user's OS account can drive the extension, so device mode protects against copied data, sync and other extensions, not against a compromised machine; passphrase mode raises that bar. Browsers can't do DNS lookups, so private-address SSRF checks apply only in the Node scripts. The extension instead uses fixed HTTPS host allowlists, final-URL validation and `redirect: 'error'` for requests carrying secrets. This MVP is not a 24/7 service.
+
+## 4. Structure
 
 ```text
-cybersecurity-agent/
-  CLAUDE.md
-  README.md
-  .gitignore
-  backend/
-    package.json
-    .env.example
-    src/
-      server.js            # HTTP routes; local-only, single-run lock
-      agent.js             # explicit LLM loop
-      prompt.js            # standing instructions
-      llm.js               # OpenAI adapter / mock adapter
-      tools.js             # registry and four tool functions
-      sources/             # source registry and small adapters
-      policy.js            # independent notification guard
-      store.js             # SQLite transactions, delivery outbox
-    test/
-      agent.test.js
-      tools.test.js
-      policy.test.js
-      fixtures/
-    data/                  # gitignored runtime files
-  extension/
-    manifest.json
-    background.js
-    popup.html
-    popup.js
-    trace.html
-    trace.js
-    styles.css
-    icons/
+cyber-radar-ai-agent/
+  CLAUDE.md  README.md  PROGRESS.md  package.json   # root package: dev tooling only
+  extension/                 # the product (load unpacked from here)
+    manifest.json  background.js  api.js  popup.*  options.*  trace.*  alert.*  styles.css  icons/
+    vendor/                  # sql.js WASM build (MIT), vendored by scripts/vendor-sqljs.js
+    core/
+      agent.js prompt.js tools.js policy.js evidence.js   # loop, tools, policy (unchanged design)
+      llm.js                 # streaming fetch adapters + mock/scripted clients
+      keystore.js            # BYOK encryption
+      store.js db.js         # SQLite schema/queries; sql.js + IndexedDB persistence
+      runner.js api.js controller.js config.js schema.js sha256.js
+      sources/               # registry, adapters, safe fetch, parsers, ingest
+      scenarios/             # demo-mode fixtures
+  test/                      # node --test; runs the same core with the same sql.js build
+  scripts/                   # smoke (live sources), e2e (real LLM), cli, vendor
 ```
-
-Prefer a few small files over abstractions for every class. Separate pure policy logic, I/O and the agent loop so that unit tests do not call real APIs.
 
 ## 5. The agent loop (core learning exercise)
 
@@ -294,64 +286,55 @@ Use SQLite migrations and transactions, unique constraints and a lease/single-ru
 
 Delivery unique key `(incidentId, materialRevision, channel, subscriptionId)`; local installation has a fixed subscription ID. Atomically persist alert + outbox. Track pending/dispatching/accepted/failed/uncertain and use stable browser notification IDs. Accepted means Chrome accepted the request, not that a user saw it. Reconcile ambiguous delivery before retrying; exactly-once OS delivery is not guaranteed. Retain dedup keys and pending work independently of trace retention (e.g. 20 runs or 30 days locally). Persist concise evidence-based reasons, policy version and adapter version for audits. Fail closed on corruption, test recovery and backup/restore; do not silently reset state.
 
-## 8. Chrome extension and API
+## 8. Chrome extension and in-extension API
 
-### Backend API
+### In-extension API (service-worker router, reached via `chrome.runtime.sendMessage`)
 
-- `POST /api/runs` — start a manual or scheduled run; 202 with runId; return existing active run or 409 for concurrent triggers.
-- `GET /api/runs/:id` — status, progress, summary, redacted trace events.
-- `GET /api/runs` — recent run summaries.
-- `GET /api/alerts` — history of verified alert records.
-- `GET /api/outbox?channel=chrome` — pending browser notifications.
-- `POST /api/outbox/:id/claim` — atomically claim pending alert before dispatch.
-- `POST /api/outbox/:id/ack` — record accepted or uncertain/failed browser delivery outcome.
-- `GET /api/settings`, `PATCH /api/settings` — monitoring toggle and notification preference; validate values.
-- `GET /health` — local backend health (no secrets).
+- `POST /api/runs` returns 202 with a runId, or 409 with the active runId. `GET /api/runs`, `GET /api/runs/:id` return the summary and redacted trace.
+- `GET /api/status`, `GET /api/sources`, `GET /api/alerts`, `GET /api/alerts/:id`, `POST /api/alerts/:id/read`.
+- `GET /api/review`, `POST /api/review/:id` (`dismiss` | `requeue`, audited; never forces an alert).
+- `GET|PATCH /api/settings`: monitoring, interval (60–1440 min), notifications, audiences, provider. Values are validated.
+- `POST /api/mode` (`demo` | `live`; separate databases).
+- `GET /api/credentials`, `POST /api/credentials/:provider` (`{apiKey, model?}`; requires host permission; validated by model listing), `PATCH /api/credentials/:provider` (`{model}` from the real list), `DELETE /api/credentials/:provider`, `GET /api/credentials/:provider/models`. These routes are write-only: they never return key material.
+- `POST|DELETE /api/keystore/passphrase`, `POST /api/keystore/unlock`, `POST /api/keystore/lock`.
 
-Bind backend to `127.0.0.1` only. Require a local pairing token for all non-health endpoints, configure the exact extension origin after loading the unpacked extension, reject other browser origins, use JSON content type and no wildcard CORS. The pairing token is a local bootstrap credential, distinct from OpenAI keys. Treat loopback as a prototype boundary, not production authentication. Do not expose a public port. Protect state and logs with local file permissions; no raw source HTML or remote code execution.
+The outbox (claim, then show, then acknowledge) is drained inside the worker after each run and on startup. Deliveries stuck in `dispatching` are reconciled to `accepted` or `uncertain` and never re-shown blindly.
 
 ### Extension implementation
 
-Manifest V3 permissions: `alarms`, `notifications`, `storage`; host permission `http://127.0.0.1:8787/*` (fixed local port). No broad site access. Package a local notification icon. Register listeners at the top level of the service worker.
+Manifest V3, with `background.type: "module"` and `minimum_chrome_version` 120:
+- **Permissions:** `alarms`, `notifications`, `storage`.
+- **Host permissions:** the fixed HTTPS hosts of the enabled sources only.
+- **Optional host permissions:** the three LLM API origins.
+- **CSP:** `script-src 'self' 'wasm-unsafe-eval'; object-src 'none'`.
+- No content scripts and no broad site access. Listeners are registered at the top level of the worker.
 
-- On install/startup and worker wake, ensure a 240-minute recurring alarm exists if monitoring is enabled. Use `chrome.alarms`, not long-running `setInterval` in the extension.
-- `Run Now` sends a runtime message to start a run; popup can close immediately. Scheduled and manual triggers use the same backend route. Persist active run ID and pending polling state; use a temporary alarm (e.g. 1 minute) to fetch progress/outbox; stop it when idle. Recover on startup and handle unavailable backend with a clear status, not a false no-threat message.
-- On pending alert, claim it, call `chrome.notifications.create(stableId, {type:'basic',iconUrl:'icons/icon128.png',title,message})`, then acknowledge. If permission/OS restrictions or API errors prevent delivery, record status. Clicking a notification opens a local alert details page; never blindly open a model-provided URL.
-- Show unread count on extension icon; allow viewing/marking read. Preserve history even after notification is dismissed.
-- Render tool outputs as text/escaped JSON, never `innerHTML`. No sensitive values in UI or logs.
+- On install, startup and worker wake: ensure the recurring alarm matches settings (default 240 min). Scheduler test mode fires every minute for up to 30 min. Each scheduled firing is logged for verification.
+- `Run check now` and the alarm use the same route and loop. Closing the popup does not cancel a run.
+- Notifications use stable IDs. Clicking one opens the local alert page; a model-provided URL is never opened. The icon shows the unread count.
+- Render tool outputs as text or escaped JSON, never as HTML. No sensitive values in the UI or logs.
 
-### Minimal UI
+### UI
 
-Popup: `Cybersecurity Intelligence Agent`, status (enabled/paused/offline), Run Now, last checked, next expected check, latest alert, Open execution trace. Display coverage disclaimer and distinguish `No new verified critical alerts` from `Check incomplete`.
-
-Trace page: ordered timeline with collapsible entries for LLM request, LLM response, tool call, tool result, decision summary and delivery status. Show step number, elapsed time, tool arguments, output JSON, request message count, and cumulative token usage if returned. Each request exposes its full redacted messages array. Include concise final decision/evidence and source links. Show no fabricated thinking text. Store redacted snapshots; provider credentials and local pairing tokens are never logged.
+- **Popup:** latest result, `Run check now`, an automatic-checks card (interval, next run, on/off), the latest alert, the active provider and coverage, plus a setup prompt for demo mode, a missing key or locked keys. It distinguishes `No new verified critical alerts` from `Check incomplete`.
+- **Settings** (full tab): mode, AI provider keys and models, key protection, automatic checks with scheduler test mode, notifications and audiences.
+- **Trace page:** unchanged; every LLM request (full redacted messages), response, tool call, result and decision summary.
+- **Alerts page:** history, evidence and the review queue.
 
 Example notification (fixture):
 
 ```text
-CRITICAL — CVE-2099-12345 (demo only)
-Example Product | CVSS 9.8 | CISA KEV
-Action: apply the vendor-recommended update.
+[DEMO] CRITICAL — CVE-2099-12345 (demo only)
+Example Product (demo) | CVSS 9.8 | CISA KEV
+Action: Apply the vendor-recommended update.
 Open alert for evidence and source links.
 ```
 
 ## 9. Local setup and development order
 
-`.env.example` (never include real secrets):
+No server to run. `npm install` (dev tooling only), `npm test`, then load `extension/` from `chrome://extensions` (Developer mode → Load unpacked). The extension starts in Demo mode (fixtures and mock LLM, no key needed). Switch to Live and add a key in Settings. The developer scripts `npm run smoke` and `npm run e2e` read provider keys from environment variables or a gitignored `.env`; the extension never reads files or environment variables. Demo mode must never send a real-world alert; demo alerts are labelled `[DEMO]` and stored separately.
 
-```dotenv
-OPENAI_API_KEY=
-OPENAI_MODEL=
-NVD_API_KEY=
-LOCAL_PAIRING_TOKEN=
-EXTENSION_ORIGIN=
-PORT=8787
-MOCK_MODE=true
-```
-
-README should provide exact commands for the implementation: `cd backend`, `npm install`, copy `.env.example` to `.env`, `npm test`, `npm start`; load `extension/` from `chrome://extensions` in developer mode; configure the local pairing token/origin; run the fixture. Choose a tool-capable Chat Completions model available to the user's API project when switching to live mode; do not hardcode a speculative model name. Real API usage requires separate API billing/credits. Mock mode must never accidentally send a real-world alert; label notifications as demo and keep its state separate from live state.
-
-Implement in order, with a short explanation of what each milestone teaches:
+Original milestone order (completed; kept for history):
 
 1. Mock LLM + explicit loop + four mock tools + unit tests proving message history grows correctly. Run via CLI or test first.
 2. Replace mock handlers with real CISA KEV/NVD adapters, generic candidate IDs, schema validation, SQLite migrations, policy and dedup tests. Retain fixtures.
@@ -367,8 +350,8 @@ Implement in order, with a short explanation of what each milestone teaches:
 - Bad arguments, unknown tool, malformed JSON and tool failures return helpful structured errors to the model; iteration/time limits terminate cleanly.
 - Adversarial fixture text cannot bypass the notification policy, invoke arbitrary tools, choose arbitrary URLs or expose credentials.
 - Multiple simultaneous triggers cannot start concurrent runs or duplicate an outbox record. A failed/uncertain browser delivery remains visible; a restart does not silently discard pending candidates.
-- Manual check and 4-hour alarm use the same loop. Closing the popup does not cancel a backend run. Backend offline status is visible. Chrome notification is demonstrable without Telegram or Twilio.
-- No secrets in extension code, repository, tool result or trace; all tests work offline with mocks. `npm test` passes and README commands work on a clean checkout. No daily digest; only implemented and verified sources may be shown as covered.
+- Manual check and 4-hour alarm use the same loop. Closing the popup does not cancel a run. Missing keys, locked keys and degraded sources are visible. Chrome notification is demonstrable without Telegram or Twilio.
+- No secrets in extension code, repository, tool result or trace; user keys only encrypted at rest (Section 3); all tests work offline with mocks. `npm test` passes and README commands work on a clean checkout. No daily digest; only implemented and verified sources may be shown as covered.
 - Each registered source has a parser fixture, explicit health status, watermark/recovery test, and live smoke-test outcome. Non-CVE critical campaigns can alert without CVSS; routine PQC news, unsupported reports, stale/duplicate items and speculative claims cannot. Test cross-source aliases, partial outages, pagination, retraction and material escalation.
 - Test DB restart/migration, transaction rollback, lease expiry, outbox uniqueness, budget exhaustion, prompt injection, SSRF redirects, malformed feeds, rate limits and safe rendering. Report outstanding source or provider blockers.
 
@@ -379,6 +362,8 @@ Implement in order, with a short explanation of what each milestone teaches:
 Add opt-in mobile delivery with minimal onboarding and no change to the existing LLM loop. Telegram Bot API is ordinarily free within its standard rate limits; infrastructure and LLM still cost money. Avoid WhatsApp/Twilio, email, Firebase or cloud deployment for this milestone. Keep Chrome delivery enabled independently.
 
 ### Architecture change
+
+> BYOK note (2026-12-22): with no backend, a Telegram bot token would have to live in the extension (encrypted like LLM keys), and delivery would only happen while Chrome runs. Re-evaluate this phase against the hosted option in 10A before implementing. The design below assumed the local backend.
 
 Add a small `notifications.js` module with channel adapters. Retain one `send_notification` tool and its schema; use user/application settings to select enabled destinations. The tool atomically queues one delivery record per enabled channel, using a stable `(alertId, channel, subscriptionId)` key. It must not accept chat IDs or recipients from the model. Chrome remains outbox-polled; a backend Telegram delivery worker drains its own outbox. A delivery failure on one channel must not resend on the other. For the local MVP, use one bot and one paired local installation; wider multi-user authentication and storage belong to public-release work.
 
@@ -415,7 +400,9 @@ async function sendTelegram({ chatId, text, signal }) {
 
 ## 10A. Production release gate (design now, implement as a separate release milestone)
 
-Phase 1 is production-oriented core code, not a public deployment. Do not make consumers install Node or supply an LLM key. Keep the same explicit agent loop, tool registry, policy and normalized evidence model when moving to a hosted service. This is required before a Chrome Web Store public launch, independently of whether Telegram is enabled.
+> BYOK decision (2026-12-22): the owner chose a standalone bring-your-own-key extension, so users supply their own LLM key and pay their own LLM usage. That replaces the earlier "no consumer LLM key" assumption. A hosted backend remains a possible later option (shared intelligence once per cycle, no user keys) and would reuse the same core. For a BYOK Web Store release, also: disclose that advisory data and prompts are sent to the user's chosen LLM provider with the user's key; justify each host permission; document key storage (Section 3) in the privacy policy; never collect keys or usage centrally.
+
+Phase 1 is production-oriented core code, not a public deployment. Do not make consumers install Node. Keep the same explicit agent loop, tool registry, policy and normalized evidence model when moving to a hosted service. This is required before a Chrome Web Store public launch, independently of whether Telegram is enabled.
 
 - **Deployment:** one centrally scheduled Node worker every four hours, independent of Chrome, with a managed PostgreSQL database, transactional outbox, durable leases, retry/backlog and HTTPS API. A single small service plus DB is sufficient; no Kubernetes or multi-agent infrastructure. Run shared intelligence once per cycle; never invoke the LLM separately for every user. Cloud costs and model usage remain even if Chrome notifications are free.
 - **Client:** packaged MV3 extension with minimal permissions; anonymous installation or authenticated account as needed, short-lived scoped credentials and revocation. Poll verified alert feed using a cursor when Chrome is running; catch up on reconnect. Hosted monitoring is always-on only to the extent measured by service health; desktop delivery still requires Chrome/OS availability. Telegram optional Phase 2 handles mobile delivery. Keep local development configuration distinct from the release build; no loopback requirement in release.
@@ -439,4 +426,4 @@ See [Chrome Web Store program policies](https://developer.chrome.com/docs/websto
 
 ## 12. Instructions for the next Claude Code session
 
-Read this file and `PROGRESS.md` (current milestone status, source coverage, decisions such as multi-provider LLM support). Inspect the repository before changing anything. If empty, scaffold the proposed structure. Explain the first milestone briefly and implement it with tests. Progress through the Phase 1 milestones in order, keeping each runnable and explaining the exact messages sent to the LLM and why tool call IDs matter. Do not invent source results or claim that real notifications were sent when using fixtures. Keep the project simple; no unrelated refactoring or premature infrastructure. Use the expanded registry and non-CVE policy in Section 7; implement one source group at a time, then satisfy the Phase 1 tests. Do not collapse all source evidence into a CVSS score. Preserve the public-release gate in Section 10A. End with the files changed, tests actually run, commands to start the extension, and remaining limitations. Preserve Phase 2 and the public-release gate in this file for the next session.
+Read this file and `PROGRESS.md` (current status, source coverage, decisions: standalone BYOK extension, multi-provider LLM, key storage). Inspect the repository before changing anything. If empty, scaffold the proposed structure. Explain the first milestone briefly and implement it with tests. Progress through the Phase 1 milestones in order, keeping each runnable and explaining the exact messages sent to the LLM and why tool call IDs matter. Do not invent source results or claim that real notifications were sent when using fixtures. Keep the project simple; no unrelated refactoring or premature infrastructure. Use the expanded registry and non-CVE policy in Section 7; implement one source group at a time, then satisfy the Phase 1 tests. Do not collapse all source evidence into a CVSS score. Preserve the public-release gate in Section 10A. End with the files changed, tests actually run, commands to start the extension, and remaining limitations. Preserve Phase 2 and the public-release gate in this file for the next session.

@@ -1,64 +1,56 @@
-# Progress — Cybersecurity Intelligence Agent
+# Progress — Cyber Radar (Cybersecurity Intelligence Agent)
 
-Last updated: 2026-12-21. Read this with `CLAUDE.md` at the start of each session.
+Last updated: 2026-12-22. Read this with `CLAUDE.md` at the start of each session.
 
-## Milestones (CLAUDE.md §9)
+## Current architecture (2026-12-22): standalone BYOK Chrome extension
 
-| # | Milestone | Status |
-|---|---|---|
-| 1 | Mock LLM + explicit loop + 4 tools + history-growth tests | Done |
-| 2 | KEV/NVD adapters, schema validation, SQLite migrations, policy + dedup | Done |
-| 3 | Backend run API (202), persisted trace, outbox | Done; validated end to end with live Gemini (`npm run e2e`) |
-| 4 | Chrome popup, alarms, trace page, native notifications | Code done; **not yet loaded in Chrome** (manual check pending) |
-| 5 | All 15 registry adapters + non-CVE policy + correction handling | Done: 14/14 enabled sources pass live smoke; NSA disabled (owner decision) |
-| 6 | Docs, runbook, observed results, production-core checklist | Done (README, this file); Chrome manual check pending |
+There's no backend. The agent loop, tools, policy, 15 source adapters, SQLite store
+(sql.js WebAssembly, persisted to IndexedDB) and keystore all run in the MV3
+service worker. Users bring their own Gemini, Claude or OpenAI key. See CLAUDE.md §3.
 
-Extra (user request, 2026-12-21): **multi-provider LLM support** (OpenAI,
-Anthropic Claude, Google Gemini) selectable from the extension popup; keys stay
-in `backend/.env`.
+| Area | Status |
+|---|---|
+| Phase 1 core (loop, tools, policy, sources, dedup, review queue) | Done, unchanged design |
+| Standalone runtime (module SW, sql.js + IndexedDB, in-extension API router) | Done; tested in Node against a simulated Chrome |
+| Streaming fetch adapters (OpenAI, Claude, Gemini) | Done; **Gemini verified live end to end** (`npm run e2e -- --provider google`: all 5 scenarios pass, 31 calls) |
+| BYOK key storage (AES-GCM device key or PBKDF2 passphrase, optional host permissions) | Done; tested |
+| Settings / popup / trace / alerts UI | Done; **not yet loaded in real Chrome** |
+| Live sources | 14/14 enabled pass `npm run smoke` (NSA disabled) |
 
 ## Tests
 
-`cd backend && npm test` → **95 passing, 0 failing** (offline, mocks only, ~2 s).
+`npm test` → **98 passing, 0 failing** (offline; ~10 s; uses the same vendored sql.js build as the extension).
 
 | File | Covers |
 |---|---|
-| `agent.test.js` | canonical 5-call fixture, full-history prefix replay, call-ID matching, duplicate run, non-critical, partial and total outage, non-CVE/crypto/PQC, bad args/unknown tool/malformed JSON/unsupported call type, max steps, provider failure, malformed and truncated output, eligible-not-sent, time budget, prompt injection + secret redaction, concurrent triggers |
-| `policy.test.js` | all five alert paths, NVD-as-enrichment, stale, withdrawn, conflicting claims, audience selection, material fingerprint, negation-aware extraction |
-| `tools.test.js` | strict schemas, server-enforced ordering, notifications-off, re-offer duplicate, evidence changed after verify, bounded batches |
-| `store.test.js` | migrations on restart, corrupt DB fails closed, rollback, lease expiry, outbox uniqueness + atomic claim, restart recovery, backup/restore, cross-source aliases, material escalation, withdrawal → cancel + correction, trace pruning keeps dedup |
-| `sources.test.js` | every adapter's parser fixture, 304 handling, NVD + GitHub pagination, detail-page bounds, parser-change detection, URL allowlist, private-IP/redirect SSRF, cross-origin secret stripping, size cap, Retry-After, 403 not bypassed, watermark/overlap idempotency, per-source failure isolation |
-| `llm.test.js` | OpenAI/Claude/Gemini history translation, tool-result grouping, native-content replay (thinking blocks, thought signatures), refusal/max-token mapping, fallback echo rules, generated Gemini call IDs, provider config status |
-| `extension.test.js` | real service worker in a simulated Chrome: single 4-hour alarm, scheduled trigger, polling start/stop, claim→show→ack with stable IDs, interval change and pause, scheduler test mode, offline backend, blocked notifications, restart reconciliation, no key persistence, minimal permissions |
-| `server.test.js` | token auth, origin allowlist + CORS, Host check, 202/409, atomic claim over HTTP, ack, settings and provider validation, malformed JSON, sources endpoint |
+| `agent.test.js` | canonical 5-call fixture, full-history prefix replay, call-ID matching, dedup on re-run, non-critical, partial and total outage, non-CVE/crypto/PQC, bad args/unknown tool/malformed JSON/unsupported call type, max steps, provider failure, malformed/truncated output, eligible-not-sent, time budget, prompt injection + key redaction (model echoes the key), concurrent triggers |
+| `policy.test.js` | five alert paths, NVD as enrichment, stale, withdrawn, conflicts, audiences, fingerprint, negation-aware extraction |
+| `tools.test.js` | strict schemas, server-enforced ordering, notifications off, duplicate re-offer, evidence changed after verify, bounded batches |
+| `store.test.js` | restart via exported bytes, commit hooks persist only committed work, schema upgrade, corrupt DB fails closed, rollback, leases, outbox uniqueness/atomic claim, recovery, backup/restore, aliases, escalation, withdrawal/correction, trace pruning, record retention |
+| `sources.test.js` | all adapter parsers, catch-up (CISA index, AWS archive), MSRC CVRF, 304, pagination, parser-change detection, URL allowlist, SSRF redirects (Node mode), browser follow-mode final-URL check, `redirect: 'error'` with secrets, `credentials: 'omit'`, size caps, Retry-After, empty-body handling, watermarks |
+| `llm.test.js` | streamed reassembly for OpenAI tool deltas, Claude thinking/signature/partial JSON (incl. malformed → INVALID_JSON), Gemini thought signatures and generated IDs; provider origins and auth headers; key never in URL or errors; retry on 503; model listing |
+| `keystore.test.js` | no plaintext at rest, non-extractable device key, provider-bound ciphertext, invalid keys rejected, passphrase enable/lock/unlock/wrong/remove, session-only cache, key removal |
+| `controller.test.js` | real SW controller in a simulated Chrome: single alarm, alarm → run → one notification → ack → badge, persistence across worker restart, interval/pause/test mode, blocked notifications, reconciliation, demo/live separation, BYOK permission gate, locked keys pause runs, API validation, manifest/CSP/permission checks |
+| `portable.test.js` | no Node built-ins, SDKs, eval or remote imports anywhere in `extension/`; SHA-256 matches node:crypto; schema validator |
 
 ### End-to-end with a real LLM (`npm run e2e`)
 
-Drives the real HTTP API like the extension (start → poll → claim → ack → re-run)
-with a real provider and the demo source fixtures. It checks full-history replay,
-call-ID pairing, the policy-only alert set, demo labels, atomic claims, dedup on
-re-run and secret redaction.
-
-| Date | Provider / model | Result |
-|---|---|---|
-| 2026-12-21 | mock (harness self-check) | all checks passed, 30 calls |
-| 2026-12-21 | Google Gemini `gemini-3.5-flash-lite` | **all 5 scenarios passed** (critical: canonical 5 calls; campaign: 8 calls, 2 non-CVE alerts; adversarial: no alert). One transient HTTP 503 overload on the first try was correctly reported as `failed` and passed on re-run. ~36k input / ~1k output tokens in total |
-| — | Anthropic Claude | not run yet |
-| — | OpenAI | not run yet |
-
-Note: `GOOGLE_MODEL` must be the API model ID (`gemini-3.5-flash-lite`), not the
-display name. Invalid IDs now show as "not configured", with a hint.
+| Date | Provider / model | Path | Result |
+|---|---|---|---|
+| 2026-12-21 | Gemini `gemini-3.5-flash-lite` | old backend + SDK | all 5 scenarios passed |
+| 2026-12-22 | Gemini `gemini-3.5-flash-lite` | **standalone core: BYOK keystore + streaming fetch** | **all 5 scenarios passed**; key validated (42 models), never stored in plaintext, never in a trace; ~36k input / ~1k output tokens |
+| — | Claude, OpenAI | — | not run yet (no keys configured) |
 
 ## Source coverage
 
 A source counts as **covered** only after fixture tests AND a passing live
-smoke check (`npm run smoke`). Live smoke: 2026-12-22, run from the user's machine.
+smoke check (`npm run smoke`). Live smoke: 2026-12-22 (re-run after the standalone restructure: 14/14 pass).
 **14/14 enabled sources covered** (NSA disabled by owner decision, 2026-12-22).
 
 | Source | Fixture tests | Live smoke 2026-12-22 | Notes |
 |---|---|---|---|
 | cisa-kev | pass | PASS (35) | |
-| nist-nvd | pass | PASS (154) | enrichment only; includes old CVEs modified recently (screened) |
+| nist-nvd | pass | PASS (156) | enrichment only; one request took **20.6 s**. The extension's 25 s timeout (under Chrome's 30 s fetch limit) would mark NVD degraded on a slower day |
 | cisa-advisories | pass | PASS (30), no gap | RSS keeps ~30 items (~3 days); **index-page catch-up** (≤5 pages, ≤6 details) recovers older items. Stable record IDs (AA id or link) |
 | nsa | pass | **DISABLED** | HTTP 200 with empty body (automated-access protection); disabled by owner decision. Joint advisories arrive via cisa-advisories |
 | nist-pqc | pass | PASS (0) | verified: 25 dated items parsed, none PQC in window |
@@ -75,34 +67,38 @@ smoke check (`npm run smoke`). Live smoke: 2026-12-22, run from the user's machi
 
 ## Decisions
 
-- **LLM keys entered in the extension** (2026-12-22): captured in a password field on the settings page and sent once over the authenticated loopback API. They are stored backend-side in `data/credentials.json` (0600, gitignored), never in `chrome.storage`, never returned (masked hint only) and redacted from traces. The key is validated by listing models, which is free, so models are chosen from a real list. This keeps CLAUDE.md's rule that keys stay on the backend and are never in the extension.
+- **Standalone BYOK extension** (2026-12-22, owner decision). The backend was removed and the core moved into `extension/core/`. Express, the provider SDKs, Ajv and the Node SQLite driver were replaced by streaming `fetch`, a small schema validator, a sync SHA-256 and vendored sql.js. Each replacement is forced by MV3 constraints (no bundler, CSP forbids `new Function`, Chrome's 30 s fetch rule).
+- **Key storage choice:** default **device protection** (AES-256-GCM with a non-extractable WebCrypto key in IndexedDB). It is safe against copied profile data, sync and other extensions, and compatible with unattended scheduled checks. Optional **passphrase protection** (PBKDF2-SHA-256 600k) for users who accept unlocking once per browser session. Rejected: `chrome.storage.sync` (uploads to Google), plaintext `chrome.storage.local`, session-only storage as the default (would break schedules after every restart).
+- **Least privilege:** LLM origins are `optional_host_permissions`, requested on key save and removed on key removal. Source hosts are fixed. No content scripts and no `externally_connectable`.
+- **Demo mode** replaces `MOCK_MODE`: fixtures and mock LLM, a separate database, `[DEMO]` labels. A fresh install starts in Demo.
 - Automatic-check interval is configurable (1–24 h, default 4 h). Settings page has a scheduler test mode (alarm every minute for 10 min).
-
 - Canonical message history uses the OpenAI Chat Completions shape; Claude and
   Gemini adapters translate the full history on every call. Provider-native
   assistant content is kept in `provider_content` and replayed verbatim.
 - Claude defaults: `claude-opus-5-5`, effort `medium`, `disable_parallel_tool_use`,
-  server-side refusal fallback (`fallbacks: "default"`), which can be turned off with `ANTHROPIC_FALLBACKS=off`.
+  server-side refusal fallback (`fallbacks: "default"`), on by default (`anthropicFallbacks` in `core/config.js`).
 - A deterministic pre-screen at ingest settles clearly non-actionable records
   (NVD-only, stale, routine vendor critical, PQC news, unsupported campaign
   categories) without LLM cost. Everything else, including borderline `high`, goes to the agent.
 - Material revision increments only after an incident was processed; evidence
   that arrives before processing refines the pending revision.
-- Node's built-in `node:sqlite` (no native deps). Prints an experimental
-  warning on Node 23; prefer Node 24 LTS.
 
 ## Known limitations
 
 - NSA disabled (automated-access protection). Catch-up for CISA/AWS is bounded (5 index pages / archive page, ≤6/≤4 detail fetches per run). Live LLM validated with Gemini only (fixture sources); Claude and OpenAI not yet run.
-- DNS rebinding window: DNS is checked before connecting, but `fetch` resolves again.
+- Browser fetch cannot check DNS answers, so private-address SSRF checks apply only in Node scripts. The extension relies on fixed HTTPS allowlists, final-URL validation and no redirects for requests with secrets.
+- Device-protection mode does not defend against an attacker with full control of the user's OS account (passphrase mode raises the bar).
+- NVD can approach the 25 s per-request limit; a slow day shows NVD as degraded for that run.
+- The MSRC CVRF document (~25 MB) is parsed in the service worker; it's only downloaded when a recent monthly document changes.
 - Chrome alarms are best-effort; nothing runs while Chrome/backend/host is off.
-- `node:sqlite` is experimental in Node 23.
 - Operator review can dismiss/requeue `needs_review` items (audited) but cannot approve an alert; that is intentional.
 - Phase 2 (Telegram) and the public-release gate (§10A) are not started.
 
 ## Remaining work (in order)
 
-1. Load the extension; enter a key in Settings; run the scheduler test mode; verify notification, click-through, badge and the review queue.
-2. One live `MOCK_MODE=false` run with Gemini; record calls, tokens and outcome here.
-3. `npm run e2e -- --provider anthropic` / `openai` once those keys are configured.
-4. Phase 2 (Telegram) and the public-release gate (§10A) when explicitly requested.
+1. **Load the extension in Chrome** (Chrome 120+). Check: demo run → notification → trace; switch to Live, add the Gemini key, run now; scheduler test mode; passphrase lock/unlock; worker restart (chrome://extensions → service worker → stop) keeps data.
+2. `npm run e2e -- --provider anthropic` / `openai` once those keys are available.
+3. Revisit Phase 2 (Telegram) under the BYOK model (see CLAUDE.md §10 note).
+4. Web Store readiness per CLAUDE.md §10A: privacy policy covering BYOK and host-permission justifications, pilot.
+
+Local leftovers from the old backend (gitignored, safe to delete when no longer needed): `backend/.env`, `backend/data/`. The e2e/smoke scripts still read keys from `backend/.env` as a fallback.
