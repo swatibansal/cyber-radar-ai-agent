@@ -1,24 +1,50 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><title>Cybersecurity Intelligence Agent</title><link rel="stylesheet" href="styles.css"></head>
 <body class="popup">
-  <header><h1>Cybersecurity Intelligence Agent</h1><span id="mode" class="pill"></span></header>
-  <section class="row"><span id="status" class="status">Loading…</span><button id="runNow" class="primary">Run now</button></section>
-  <section id="result" class="result"></section>
-  <dl class="facts">
-    <dt>Last checked</dt><dd id="lastChecked">—</dd>
-    <dt>Next expected check</dt><dd id="nextCheck">—</dd>
-    <dt>LLM provider</dt><dd><select id="provider"></select></dd>
-  </dl>
-  <section><h2>Latest alert</h2><div id="latestAlert" class="muted">None yet.</div></section>
-  <section><h2>Source coverage</h2><div id="coverage" class="muted">—</div></section>
-  <nav class="links"><a href="trace.html" target="_blank">Open execution trace</a> · <a href="alert.html" target="_blank">Alert history</a></nav>
-  <details class="settings"><summary>Settings</summary>
-    <label>Pairing token <input id="token" type="password" autocomplete="off" placeholder="LOCAL_PAIRING_TOKEN from backend/.env"></label>
-    <button id="saveToken">Save token</button>
-    <label class="check"><input id="monitoring" type="checkbox"> Monitoring enabled (every 4 hours while Chrome runs)</label>
-    <label class="check"><input id="notify" type="checkbox"> Critical notifications</label>
-    <p class="muted small">Extension ID for EXTENSION_ORIGIN: <code id="extId"></code></p>
-  </details>
-  <p class="disclaimer">Covers only the official sources listed under coverage, only while Chrome and the local backend are running. Not a guarantee of protection or breach detection.</p>
+  <header class="topbar">
+    <img src="icons/icon48.png" alt="" width="28" height="28">
+    <div class="grow"><h1>Cybersecurity Intelligence Agent</h1><div id="sub" class="muted small">Checking backend…</div></div>
+    <span id="mode" class="pill"></span>
+  </header>
+
+  <section id="setup" class="card callout" hidden>
+    <h2>Finish setup</h2>
+    <p id="setupText">Connect to the local backend and add an AI provider key to start monitoring.</p>
+    <button id="openSetup" class="primary big">Open settings</button>
+  </section>
+
+  <section id="resultCard" class="card result-card">
+    <div class="label">Latest check</div>
+    <div id="result" class="result-text">—</div>
+    <div id="lastChecked" class="muted small"></div>
+  </section>
+
+  <div class="grid2">
+    <section class="card action">
+      <div class="label">Check now</div>
+      <p class="muted small">Runs a full check immediately. You can close this window.</p>
+      <button id="runNow" class="primary big">Run check now</button>
+    </section>
+    <section class="card action">
+      <div class="label">Automatic checks</div>
+      <p id="scheduleText" class="small">—</p>
+      <label class="switch"><input id="monitoring" type="checkbox"><span>Enabled</span></label>
+    </section>
+  </div>
+
+  <section class="card">
+    <div class="row"><div class="label">Latest alert</div><span id="unread" class="pill bad"></span></div>
+    <div id="latestAlert" class="muted">None yet.</div>
+  </section>
+
+  <section class="card">
+    <div class="row"><div class="label">AI provider</div><span id="providerText" class="small"></span></div>
+    <div class="label">Source coverage</div><div id="coverage" class="muted small">—</div>
+  </section>
+
+  <nav class="links">
+    <a href="#" id="openSettings">Settings</a><a href="trace.html" target="_blank">Execution trace</a><a href="alert.html" target="_blank">Alerts &amp; review</a>
+  </nav>
+  <p class="disclaimer">Monitors only the official sources listed under coverage, and only while Chrome and the local backend are running. This is not a guarantee of protection or breach detection.</p>
   <script src="api.js"></script><script src="popup.js"></script>
 </body></html>

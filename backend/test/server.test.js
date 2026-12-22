@@ -86,6 +86,8 @@ test('settings are validated; provider must be configured', async () => {
   assert.equal((await api('/api/settings', { method: 'PATCH', body: { notifications: 'sometimes' } })).status, 400);
   assert.equal((await api('/api/settings', { method: 'PATCH', body: { recipient: 'x@y' } })).status, 400);
   assert.equal((await api('/api/settings', { method: 'PATCH', body: { llmProvider: 'google' } })).status, 400);
+  assert.equal((await api('/api/settings', { method: 'PATCH', body: { scheduleMinutes: 5 } })).status, 400);
+  assert.equal((await api('/api/settings', { method: 'PATCH', body: { scheduleMinutes: 60 } })).status, 200);
   const ok = await api('/api/settings', { method: 'PATCH', body: { llmProvider: 'anthropic', monitoringEnabled: false } });
   assert.equal(ok.status, 200);
   assert.equal((await ok.json()).settings.llmProvider, 'anthropic');
@@ -119,4 +121,55 @@ test('operator review: needs_review incidents can be dismissed or requeued with 
   assert.equal(body.state, 'pending');
   assert.equal(body.history[0].note, 'source fixed');
   assert.equal((await api('/api/review/AA99-777A', { method: 'POST', body: { action: 'dismiss' } })).status, 409);
+});
+
+test('credentials: keys are validated with the provider, stored backend-side, never returned, and override .env', async () => {
+  const { createCredentialStore } = await import('../src/credentials.js');
+  const { LlmError } = await import('../src/llm.js');
+  const creds = createCredentialStore(':memory:');
+  const seen = [];
+  const fakeList = async (provider, key) => { seen.push([provider, key]); if (key.startsWith('bad')) throw new LlmError('AUTH_ERROR', 'nope'); return ['gemini-3.5-flash-lite', 'gemini-3.5-flash']; };
+  const app = createApp({ store: env.store, config: env.config, runner: env.runner, creds, listModelsImpl: fakeList }).listen(0, '127.0.0.1');
+  await new Promise((r) => app.once('listening', r));
+  const u = `http://127.0.0.1:${app.address().port}`;
+  const call = (path, method = 'GET', body) => fetch(`${u}${path}`, { method, headers: { authorization: `Bearer ${TOKEN}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  try {
+    const KEY = 'AIzaTESTKEYtestkey1234567890abcd';
+    assert.equal((await call('/api/credentials/google', 'POST', { apiKey: 'short' })).status, 400);
+    assert.equal((await call('/api/credentials/google', 'POST', { apiKey: 'has spaces in it but long enough' })).status, 400);
+    assert.equal((await call('/api/credentials/nope', 'POST', { apiKey: KEY })).status, 404);
+    const bad = await call('/api/credentials/google', 'POST', { apiKey: 'bad-key-0123456789abcdef' });
+    assert.equal(bad.status, 400);
+    assert.equal(creds.get('google'), null);
+    const ok = await call('/api/credentials/google', 'POST', { apiKey: KEY });
+    const body = await ok.json();
+    assert.equal(ok.status, 200);
+    assert.deepEqual(body.models, ['gemini-3.5-flash-lite', 'gemini-3.5-flash']);
+    assert.equal(body.provider.keyHint, '…abcd');
+    assert.equal(body.provider.source, 'saved');
+    assert.equal(body.provider.configured, false); // no model chosen yet
+    assert.equal((await call('/api/credentials/google', 'PATCH', { model: 'Gemini 3.5 Flash-Lite' })).status, 400);
+    const m = await (await call('/api/credentials/google', 'PATCH', { model: 'gemini-3.5-flash-lite' })).json();
+    assert.equal(m.provider.configured, true);
+    const all = await (await call('/api/credentials')).text();
+    assert.ok(!all.includes(KEY), 'key must never be returned');
+    const status = await (await call('/api/status')).text();
+    assert.ok(!status.includes(KEY));
+    assert.equal((await call('/api/settings', 'PATCH', { llmProvider: 'google' })).status, 200);
+    assert.equal((await call('/api/credentials/google', 'DELETE')).status, 200);
+    assert.equal(creds.get('google'), null);
+    assert.equal(env.store.getSettings().llmProvider, null);
+  } finally { app.close(); }
+});
+
+test('credential file is written with owner-only permissions', async () => {
+  const { mkdtempSync, statSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const path = await import('node:path');
+  const { createCredentialStore } = await import('../src/credentials.js');
+  const file = path.join(mkdtempSync(path.join(tmpdir(), 'csa-cred-')), 'sub', 'credentials.json');
+  const creds = createCredentialStore(file);
+  creds.set('anthropic', { apiKey: 'sk-ant-fakefakefakefakefake', model: 'claude-opus-5-5' });
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.equal(createCredentialStore(file).get('anthropic').model, 'claude-opus-5-5');
 });

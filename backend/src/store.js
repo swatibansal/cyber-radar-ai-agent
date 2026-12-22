@@ -149,6 +149,7 @@ export const DEFAULT_SETTINGS = {
   notifications: 'critical', // 'critical' | 'off'
   audiences: ['consumer'], // add 'enterprise', 'developer', 'cloud' to widen relevance
   llmProvider: null, // 'openai' | 'anthropic' | 'google'; null = LLM_PROVIDER from .env
+  scheduleMinutes: 240, // automatic check interval (extension alarm)
 };
 
 const json = (v) => (v == null ? null : JSON.stringify(v));
@@ -208,7 +209,7 @@ export function openStore(dbPath) {
     patchSettings(patch) {
       tx(() => {
         for (const [k, v] of Object.entries(patch)) {
-          q('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, json(v));
+          q('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, JSON.stringify(v ?? null)); // null is a valid setting
         }
       });
       return store.getSettings();
@@ -259,6 +260,10 @@ export function openStore(dbPath) {
     listRuns(limit = 20) {
       return q('SELECT * FROM runs ORDER BY started_at DESC LIMIT ?').all(limit)
         .map((r) => ({ ...r, coverage: parse(r.coverage), usage: parse(r.usage) }));
+    },
+    lastRunByTrigger(trigger) {
+      const r = q('SELECT * FROM runs WHERE trigger = ? ORDER BY started_at DESC LIMIT 1').get(trigger);
+      return r && { ...r, coverage: parse(r.coverage), usage: parse(r.usage) };
     },
     activeRun() {
       return q("SELECT id FROM runs WHERE status = 'running' ORDER BY started_at DESC LIMIT 1").get()?.id ?? null;

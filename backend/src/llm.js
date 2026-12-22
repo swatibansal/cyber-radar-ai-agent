@@ -32,7 +32,7 @@ function classify(err, timeoutMs) {
   const h = err?.headers;
   const retryAfter = Number(typeof h?.get === 'function' ? h.get('retry-after') : h?.['retry-after']);
   if (status === 429) return new LlmError('RATE_LIMITED', 'LLM provider rate limited the request', { retryAfterSeconds: Number.isFinite(retryAfter) ? retryAfter : null });
-  if (status === 401 || status === 403) return new LlmError('AUTH_ERROR', 'LLM provider rejected the API key or project permissions');
+  if (status === 401 || status === 403 || /api key not valid|invalid api key|invalid x-api-key|incorrect api key/i.test(err?.message ?? '')) return new LlmError('AUTH_ERROR', 'LLM provider rejected the API key or project permissions');
   if (/timeout|abort/i.test(err?.name ?? '') || /timed? ?out/i.test(err?.message ?? '')) return new LlmError('TIMEOUT', `LLM request timed out after ${timeoutMs} ms`);
   return new LlmError('PROVIDER_ERROR', `LLM provider error${Number.isInteger(status) ? ` (HTTP ${status})` : ''}: ${reason(err) || err?.name || 'unknown'}`);
 }
@@ -245,6 +245,39 @@ export function createGoogleClient({ apiKey, model, timeoutMs }) {
       return fromGeminiResponse(res, { nextId });
     },
   };
+}
+
+// --- key validation -------------------------------------------------------------
+
+// Validate an API key by listing models (free, no tokens) and return the
+// model IDs usable for tool calling. Errors never include the key.
+export async function listModels(provider, apiKey, { timeoutMs = 15_000 } = {}) {
+  try {
+    if (provider === 'openai') {
+      const client = new OpenAI({ apiKey, timeout: timeoutMs, maxRetries: 0 });
+      const ids = [];
+      for await (const m of client.models.list()) ids.push(m.id);
+      return ids.filter((id) => /^(gpt-|o\d|chatgpt-)/.test(id) && !/(audio|realtime|transcribe|tts|image|search|embedding)/.test(id)).sort();
+    }
+    if (provider === 'anthropic') {
+      const client = new Anthropic({ apiKey, timeout: timeoutMs, maxRetries: 0 });
+      const ids = [];
+      for await (const m of client.models.list()) ids.push(m.id);
+      return ids;
+    }
+    if (provider === 'google') {
+      const ai = new GoogleGenAI({ apiKey });
+      const ids = [];
+      for await (const m of await ai.models.list({ config: { pageSize: 100 } })) {
+        if ((m.supportedActions || []).includes('generateContent') && /gemini/i.test(m.name)) ids.push(m.name.replace(/^models\//, ''));
+      }
+      return ids;
+    }
+  } catch (err) {
+    const e = classify(err, timeoutMs);
+    throw new LlmError(e.code === 'AUTH_ERROR' ? 'AUTH_ERROR' : e.code, e.code === 'AUTH_ERROR' ? 'The provider rejected this API key.' : e.message);
+  }
+  throw new LlmError('NOT_CONFIGURED', `Unknown LLM provider "${provider}"`);
 }
 
 // --- factory --------------------------------------------------------------------

@@ -9,7 +9,8 @@ import { loadConfig } from './config.js';
 import { openStore } from './store.js';
 import { createRunner, defaultDeps } from './runner.js';
 import { SOURCES } from './sources/registry.js';
-import { providerStatus, PROVIDERS } from './llm.js';
+import { providerStatus, PROVIDERS, listModels, LlmError } from './llm.js';
+import { createCredentialStore, effectiveConfig, keyHint, KEY_FORMAT } from './credentials.js';
 
 const ajv = new Ajv({ allErrors: true });
 const validateSettings = ajv.compile({
@@ -19,6 +20,7 @@ const validateSettings = ajv.compile({
     notifications: { enum: ['critical', 'off'] },
     audiences: { type: 'array', uniqueItems: true, minItems: 1, items: { enum: ['consumer', 'enterprise', 'developer', 'cloud'] } },
     llmProvider: { enum: [...PROVIDERS, null] },
+    scheduleMinutes: { enum: [60, 120, 240, 480, 720, 1440] },
   },
 });
 const validateAck = ajv.compile({
@@ -33,8 +35,14 @@ function tokenMatches(given, expected) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export function createApp({ store, config, runner }) {
+export function createApp({ store, config, runner, creds = createCredentialStore(':memory:'), listModelsImpl = listModels }) {
   const app = express();
+  // Provider status with saved keys layered over .env. Keys are never returned, only a masked hint.
+  const providers = () => {
+    const eff = effectiveConfig(config, creds);
+    return providerStatus(eff).map((p) => ({ ...p, source: eff.credentialSource[p.id], keyHint: keyHint(eff[`${p.id}ApiKey`]),
+      savedAt: creds.get(p.id)?.savedAt ?? null }));
+  };
   app.disable('x-powered-by');
 
   // Reject requests addressed to other hostnames (DNS-rebinding defense).
@@ -52,7 +60,7 @@ export function createApp({ store, config, runner }) {
         return res.status(403).json({ error: 'Origin not allowed. Set EXTENSION_ORIGIN in backend/.env to chrome-extension://<your extension id>.' });
       }
       res.set({ 'Access-Control-Allow-Origin': origin, Vary: 'Origin', 'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-        'Access-Control-Allow-Methods': 'GET, POST, PATCH' });
+        'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE' });
       if (req.method === 'OPTIONS') return res.status(204).end();
     }
     next();
@@ -95,7 +103,7 @@ export function createApp({ store, config, runner }) {
     const alerts = store.listAlerts(1);
     res.json({
       mode: config.mode, settings: store.getSettings(), activeRunId: store.activeRun(), lastRun: runView(runs[0]),
-      latestAlert: alertView(alerts[0]), unread: store.unreadCount(), providers: providerStatus(config),
+      latestAlert: alertView(alerts[0]), unread: store.unreadCount(), providers: providers(), lastScheduledRun: runView(store.lastRunByTrigger('scheduled')),
       defaultLlmProvider: config.defaultLlmProvider, checkIntervalMinutes: config.checkIntervalMinutes,
     });
   });
@@ -148,19 +156,77 @@ export function createApp({ store, config, runner }) {
     res.json({ ...out, history: store.reviewHistory(req.params.id) });
   });
 
-  app.get('/api/settings', (req, res) => res.json({ settings: store.getSettings(), providers: providerStatus(config), defaultLlmProvider: config.defaultLlmProvider }));
+  app.get('/api/settings', (req, res) => res.json({ settings: store.getSettings(), providers: providers(), defaultLlmProvider: config.defaultLlmProvider }));
   app.patch('/api/settings', (req, res) => {
     const patch = req.body ?? {};
     if (!validateSettings(patch)) return res.status(400).json({ error: `Invalid settings: ${ajv.errorsText(validateSettings.errors)}` });
-    if (patch.llmProvider && !config.mockMode && !providerStatus(config).find((p) => p.id === patch.llmProvider)?.configured) {
-      return res.status(400).json({ error: `Provider ${patch.llmProvider} has no API key/model configured in backend/.env` });
+    if (patch.llmProvider && !config.mockMode && !providers().find((p) => p.id === patch.llmProvider)?.configured) {
+      return res.status(400).json({ error: `Provider ${patch.llmProvider} has no API key and model yet. Add them in Settings.` });
     }
     res.json({ settings: store.patchSettings(patch) });
   });
 
+  // --- LLM credentials (write-only) -------------------------------------------
+  // Keys arrive only in a POST body over the authenticated loopback API, are
+  // validated with the provider (model listing, no tokens), stored backend-side,
+  // and never echoed back or logged.
+  const validateKeyBody = ajv.compile({ type: 'object', additionalProperties: false, required: ['apiKey'],
+    properties: { apiKey: { type: 'string', minLength: 16, maxLength: 300 }, model: { type: 'string', maxLength: 128 } } });
+  const validateModelBody = ajv.compile({ type: 'object', additionalProperties: false, required: ['model'], properties: { model: { type: 'string', minLength: 1, maxLength: 128 } } });
+  const providerParam = (req, res) => {
+    if (!PROVIDERS.includes(req.params.provider)) { res.status(404).json({ error: 'Unknown provider' }); return null; }
+    return req.params.provider;
+  };
+  const llmFailure = (res, err) => {
+    const code = err instanceof LlmError ? err.code : 'PROVIDER_ERROR';
+    res.status(code === 'AUTH_ERROR' ? 400 : 502).json({ error: code === 'AUTH_ERROR' ? 'The provider rejected this API key.' : `Could not reach the provider (${code}). Try again.` , code });
+  };
+  app.get('/api/credentials', (req, res) => res.json({ providers: providers() }));
+  app.post('/api/credentials/:provider', async (req, res) => {
+    const provider = providerParam(req, res);
+    if (!provider) return;
+    const body = req.body ?? {};
+    if (!validateKeyBody(body) || !KEY_FORMAT.test(body.apiKey.trim())) return res.status(400).json({ error: 'That does not look like an API key (16–300 printable characters, no spaces).' });
+    const apiKey = body.apiKey.trim();
+    let models;
+    try { models = await listModelsImpl(provider, apiKey); } catch (err) { return llmFailure(res, err); }
+    if (body.model && !models.includes(body.model)) return res.status(400).json({ error: `Model ${body.model} is not available for this key.`, models });
+    const current = creds.get(provider)?.model;
+    const model = body.model ?? (models.includes(current) ? current : null);
+    creds.set(provider, { apiKey, model });
+    res.json({ provider: providers().find((p) => p.id === provider), models });
+  });
+  app.get('/api/credentials/:provider/models', async (req, res) => {
+    const provider = providerParam(req, res);
+    if (!provider) return;
+    const key = effectiveConfig(config, creds)[`${provider}ApiKey`];
+    if (!key) return res.status(409).json({ error: 'Add an API key first.' });
+    try { res.json({ models: await listModelsImpl(provider, key) }); } catch (err) { llmFailure(res, err); }
+  });
+  app.patch('/api/credentials/:provider', async (req, res) => {
+    const provider = providerParam(req, res);
+    if (!provider) return;
+    if (!validateModelBody(req.body ?? {})) return res.status(400).json({ error: 'model is required' });
+    const eff = effectiveConfig(config, creds);
+    const key = eff[`${provider}ApiKey`];
+    if (!key) return res.status(409).json({ error: 'Add an API key first.' });
+    let models;
+    try { models = await listModelsImpl(provider, key); } catch (err) { return llmFailure(res, err); }
+    if (!models.includes(req.body.model)) return res.status(400).json({ error: `Model ${req.body.model} is not available for this key.`, models });
+    creds.set(provider, { apiKey: creds.get(provider)?.apiKey, model: req.body.model });
+    res.json({ provider: providers().find((p) => p.id === provider) });
+  });
+  app.delete('/api/credentials/:provider', (req, res) => {
+    const provider = providerParam(req, res);
+    if (!provider) return;
+    creds.remove(provider);
+    if (store.getSettings().llmProvider === provider && !providers().find((p) => p.id === provider)?.configured) store.patchSettings({ llmProvider: null });
+    res.json({ provider: providers().find((p) => p.id === provider) });
+  });
+
   app.use((req, res) => res.status(404).json({ error: 'Not found' }));
   // Never leak stack traces or provider exceptions.
-  app.use((err, req, res, _next) => res.status(err?.status === 400 || err?.type === 'entity.parse.failed' ? 400 : 500).json({ error: err?.type === 'entity.parse.failed' ? 'Malformed JSON body' : 'Internal error' }));
+  app.use((err, req, res, _next) => (process.env.DEBUG_ERRORS && console.error(err?.stack), res.status(err?.status === 400 || err?.type === 'entity.parse.failed' ? 400 : 500).json({ error: err?.type === 'entity.parse.failed' ? 'Malformed JSON body' : 'Internal error' })));
   return app;
 }
 
@@ -173,8 +239,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const store = openStore(config.dbPath);
   const recovered = store.recoverAfterRestart();
   if (recovered.length) console.log(`Recovered ${recovered.length} abandoned run(s); pending candidates retained.`);
-  const runner = createRunner({ store, config, deps: defaultDeps(config, store) });
-  createApp({ store, config, runner }).listen(config.port, config.host, () => {
+  const creds = createCredentialStore(config.credentialsPath);
+  const runner = createRunner({ store, config, deps: defaultDeps(config, store, creds) });
+  createApp({ store, config, runner, creds }).listen(config.port, config.host, () => {
     console.log(`Cybersecurity agent backend (${config.mode} mode) on http://${config.host}:${config.port}`);
     if (!config.extensionOrigin) console.log('EXTENSION_ORIGIN is not set: the Chrome extension will be rejected until you configure it.');
   });

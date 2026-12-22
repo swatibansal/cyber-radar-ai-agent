@@ -1,0 +1,59 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Settings — Cybersecurity Intelligence Agent</title><link rel="stylesheet" href="styles.css"></head>
+<body class="page settings-page">
+  <header class="topbar">
+    <img src="icons/icon48.png" alt="" width="36" height="36">
+    <div class="grow"><h1>Settings</h1><div class="muted">Cybersecurity Intelligence Agent</div></div>
+    <span id="mode" class="pill"></span>
+  </header>
+  <div id="flash" class="flash" role="status" aria-live="polite" hidden></div>
+
+  <section class="card">
+    <h2>1. Connect to the local backend</h2>
+    <p class="muted">Paste <code>LOCAL_PAIRING_TOKEN</code> from <code>backend/.env</code>. Then set <code>EXTENSION_ORIGIN</code> in that file to the value below and restart the backend.</p>
+    <div class="field"><label for="token">Pairing token</label>
+      <div class="inline"><input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="Paste pairing token"><button id="saveToken" class="primary">Save</button></div></div>
+    <div class="field"><label>Extension origin</label><div class="inline"><code id="origin"></code><button id="copyOrigin">Copy</button></div></div>
+    <p id="backendStatus" class="small"></p>
+  </section>
+
+  <section class="card">
+    <h2>2. AI provider</h2>
+    <p class="muted">Choose one provider, paste its API key and pick a model. The key is sent once, over the local authenticated connection, to the backend on this computer. The backend checks it with the provider (listing models is free) and keeps it in an owner-only file. The extension never stores, displays or logs the key; only its last four characters are shown afterwards.</p>
+    <div id="providers" class="providers"></div>
+  </section>
+
+  <section class="card">
+    <h2>3. Automatic checks</h2>
+    <div class="grid2">
+      <div>
+        <label class="switch big"><input id="monitoring" type="checkbox"><span>Run checks automatically</span></label>
+        <div class="field"><label for="interval">Every</label>
+          <select id="interval"><option value="60">1 hour</option><option value="120">2 hours</option><option value="240">4 hours (recommended)</option><option value="480">8 hours</option><option value="720">12 hours</option><option value="1440">24 hours</option></select></div>
+        <p id="nextRun" class="small"></p>
+        <p id="lastScheduled" class="small muted"></p>
+      </div>
+      <div class="subcard">
+        <h3>Test the scheduler</h3>
+        <p class="muted small">Automatic checks use a Chrome alarm. To verify them without waiting hours: start test mode, which fires the alarm every minute for 10 minutes. Then watch the log below, or the execution trace, for runs marked "scheduled".</p>
+        <div class="inline wrap"><button id="testStart">Start test mode (10 min)</button><button id="testStop">Stop</button><button id="fireNow">Run the scheduled check once now</button></div>
+        <ol id="scheduleLog" class="log"></ol>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>4. Notifications</h2>
+    <label class="switch big"><input id="notify" type="checkbox"><span>Notify me about new verified critical risks</span></label>
+    <div class="field"><label>Relevant to me</label>
+      <div class="inline wrap" id="audiences">
+        <label class="check"><input type="checkbox" value="consumer"> Personal devices &amp; accounts</label>
+        <label class="check"><input type="checkbox" value="enterprise"> Work / enterprise products</label>
+        <label class="check"><input type="checkbox" value="developer"> Developer packages</label>
+        <label class="check"><input type="checkbox" value="cloud"> Cloud services</label>
+      </div></div>
+    <button id="testNotification">Show a test notification</button>
+  </section>
+
+  <script src="api.js"></script><script src="options.js"></script>
+</body></html>

@@ -19,7 +19,7 @@ in `backend/.env`.
 
 ## Tests
 
-`cd backend && npm test` → **83 passing, 0 failing** (offline, mocks only, ~2 s).
+`cd backend && npm test` → **95 passing, 0 failing** (offline, mocks only, ~2 s).
 
 | File | Covers |
 |---|---|
@@ -29,6 +29,7 @@ in `backend/.env`.
 | `store.test.js` | migrations on restart, corrupt DB fails closed, rollback, lease expiry, outbox uniqueness + atomic claim, restart recovery, backup/restore, cross-source aliases, material escalation, withdrawal → cancel + correction, trace pruning keeps dedup |
 | `sources.test.js` | every adapter's parser fixture, 304 handling, NVD + GitHub pagination, detail-page bounds, parser-change detection, URL allowlist, private-IP/redirect SSRF, cross-origin secret stripping, size cap, Retry-After, 403 not bypassed, watermark/overlap idempotency, per-source failure isolation |
 | `llm.test.js` | OpenAI/Claude/Gemini history translation, tool-result grouping, native-content replay (thinking blocks, thought signatures), refusal/max-token mapping, fallback echo rules, generated Gemini call IDs, provider config status |
+| `extension.test.js` | real service worker in a simulated Chrome: single 4-hour alarm, scheduled trigger, polling start/stop, claim→show→ack with stable IDs, interval change and pause, scheduler test mode, offline backend, blocked notifications, restart reconciliation, no key persistence, minimal permissions |
 | `server.test.js` | token auth, origin allowlist + CORS, Host check, 202/409, atomic claim over HTTP, ack, settings and provider validation, malformed JSON, sources endpoint |
 
 ### End-to-end with a real LLM (`npm run e2e`)
@@ -74,6 +75,9 @@ smoke check (`npm run smoke`). Live smoke: 2026-12-22, run from the user's machi
 
 ## Decisions
 
+- **LLM keys entered in the extension** (2026-12-22): captured in a password field on the settings page and sent once over the authenticated loopback API. They are stored backend-side in `data/credentials.json` (0600, gitignored), never in `chrome.storage`, never returned (masked hint only) and redacted from traces. The key is validated by listing models, which is free, so models are chosen from a real list. This keeps CLAUDE.md's rule that keys stay on the backend and are never in the extension.
+- Automatic-check interval is configurable (1–24 h, default 4 h). Settings page has a scheduler test mode (alarm every minute for 10 min).
+
 - Canonical message history uses the OpenAI Chat Completions shape; Claude and
   Gemini adapters translate the full history on every call. Provider-native
   assistant content is kept in `provider_content` and replayed verbatim.
@@ -98,7 +102,7 @@ smoke check (`npm run smoke`). Live smoke: 2026-12-22, run from the user's machi
 
 ## Remaining work (in order)
 
-1. Load the extension; verify notification, click-through, badge, worker restart reconciliation, disabled notifications, and the review queue.
+1. Load the extension; enter a key in Settings; run the scheduler test mode; verify notification, click-through, badge and the review queue.
 2. One live `MOCK_MODE=false` run with Gemini; record calls, tokens and outcome here.
 3. `npm run e2e -- --provider anthropic` / `openai` once those keys are configured.
 4. Phase 2 (Telegram) and the public-release gate (§10A) when explicitly requested.

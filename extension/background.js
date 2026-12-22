@@ -5,12 +5,13 @@ importScripts('api.js');
 
 const SCHEDULE_ALARM = 'scheduled-check';
 const POLL_ALARM = 'poll-run';
-const CHECK_MINUTES = 240;
+const DEFAULT_MINUTES = 240;
+const TEST_PERIOD_MINUTES = 1; // scheduler test mode: fire every minute
 
 chrome.runtime.onInstalled.addListener(() => init('installed'));
 chrome.runtime.onStartup.addListener(() => init('startup'));
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === SCHEDULE_ALARM) startRun('scheduled');
+  if (alarm.name === SCHEDULE_ALARM) onScheduledAlarm('alarm');
   if (alarm.name === POLL_ALARM) poll();
 });
 chrome.notifications.onClicked.addListener(async (notificationId) => {
@@ -25,11 +26,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   return true; // async response
 });
 
-init('wake');
+const ready = init('wake');
 
 async function setState(patch) { await chrome.storage.local.set(patch); }
 
 async function init(reason) {
+  await syncSettings();
   await ensureSchedule();
   await reconcileDispatching();
   const { activeRunId } = await chrome.storage.local.get('activeRunId');
@@ -38,15 +40,46 @@ async function init(reason) {
   console.log(`[csa] worker init (${reason})`);
 }
 
+// Mirror schedule settings locally so the alarm survives an offline backend.
+async function syncSettings() {
+  try {
+    const { data } = await csaApi('/api/settings');
+    await setState({ monitoringEnabled: data.settings.monitoringEnabled, scheduleMinutes: data.settings.scheduleMinutes ?? DEFAULT_MINUTES });
+  } catch { /* offline: keep the last known values */ }
+}
+
+async function desiredPeriod() {
+  const { monitoringEnabled = true, scheduleMinutes = DEFAULT_MINUTES, scheduleTestUntil = 0 } =
+    await chrome.storage.local.get(['monitoringEnabled', 'scheduleMinutes', 'scheduleTestUntil']);
+  if (!monitoringEnabled) return null;
+  return scheduleTestUntil > Date.now() ? TEST_PERIOD_MINUTES : scheduleMinutes;
+}
+
+// Create, re-create (interval changed) or clear the recurring alarm.
 async function ensureSchedule() {
-  const { monitoringEnabled = true } = await chrome.storage.local.get('monitoringEnabled');
+  const period = await desiredPeriod();
   const existing = await chrome.alarms.get(SCHEDULE_ALARM);
-  if (monitoringEnabled && !existing) await chrome.alarms.create(SCHEDULE_ALARM, { delayInMinutes: CHECK_MINUTES, periodInMinutes: CHECK_MINUTES });
-  if (!monitoringEnabled && existing) await chrome.alarms.clear(SCHEDULE_ALARM);
+  if (!period) { if (existing) await chrome.alarms.clear(SCHEDULE_ALARM); return; }
+  if (existing && existing.periodInMinutes === period) return;
+  await chrome.alarms.create(SCHEDULE_ALARM, { delayInMinutes: period, periodInMinutes: period });
 }
 
 async function ensurePollAlarm() {
   if (!(await chrome.alarms.get(POLL_ALARM))) await chrome.alarms.create(POLL_ALARM, { periodInMinutes: 1 });
+}
+
+// The scheduled path: identical for a real alarm and for the manual
+// "run scheduled check now" test button. Each firing is recorded so the
+// scheduler can be verified from the settings page.
+async function onScheduledAlarm(source) {
+  const at = new Date().toISOString();
+  const result = await startRun('scheduled');
+  const { scheduleLog = [] } = await chrome.storage.local.get('scheduleLog');
+  scheduleLog.unshift({ at, source, runId: result.runId ?? null, outcome: result.error ? `not started: ${result.error}` : result.alreadyRunning ? 'joined active run' : 'started' });
+  await setState({ scheduleLog: scheduleLog.slice(0, 20) });
+  const { scheduleTestUntil = 0 } = await chrome.storage.local.get('scheduleTestUntil');
+  if (scheduleTestUntil && scheduleTestUntil <= Date.now()) { await setState({ scheduleTestUntil: 0 }); await ensureSchedule(); }
+  return result;
 }
 
 async function startRun(trigger) {
@@ -63,26 +96,27 @@ async function startRun(trigger) {
   }
 }
 
-let polling = false;
-async function poll() {
-  if (polling) return;
-  polling = true;
-  try {
-    const { activeRunId } = await chrome.storage.local.get('activeRunId');
-    if (activeRunId) {
-      const { data } = await csaApi(`/api/runs/${encodeURIComponent(activeRunId)}`);
-      if (data?.run && data.run.status !== 'running') await setState({ activeRunId: null, lastFinishedRun: data.run });
+let polling = null;
+function poll() {
+  polling ??= (async () => {
+    try {
+      const { activeRunId } = await chrome.storage.local.get('activeRunId');
+      if (activeRunId) {
+        const { data } = await csaApi(`/api/runs/${encodeURIComponent(activeRunId)}`);
+        if (data?.run && data.run.status !== 'running') await setState({ activeRunId: null, lastFinishedRun: data.run });
+      }
+      await drainOutbox();
+      await updateBadge();
+      await setState({ backendError: null });
+      const { activeRunId: still } = await chrome.storage.local.get('activeRunId');
+      if (!still) await chrome.alarms.clear(POLL_ALARM); // stop polling when idle
+    } catch (err) {
+      await setState({ backendError: err.message });
+    } finally {
+      polling = null;
     }
-    await drainOutbox();
-    await updateBadge();
-    await setState({ backendError: null });
-    const { activeRunId: still } = await chrome.storage.local.get('activeRunId');
-    if (!still) await chrome.alarms.clear(POLL_ALARM); // stop polling when idle
-  } catch (err) {
-    await setState({ backendError: err.message });
-  } finally {
-    polling = false;
-  }
+  })();
+  return polling;
 }
 
 // Claim -> show -> acknowledge. Claiming first prevents two workers (or two
@@ -129,10 +163,30 @@ async function updateBadge() {
   await setState({ lastStatus: data });
 }
 
+async function scheduleInfo() {
+  const alarm = await chrome.alarms.get(SCHEDULE_ALARM);
+  const { scheduleTestUntil = 0, scheduleLog = [], scheduleMinutes = DEFAULT_MINUTES, monitoringEnabled = true } =
+    await chrome.storage.local.get(['scheduleTestUntil', 'scheduleLog', 'scheduleMinutes', 'monitoringEnabled']);
+  return { enabled: monitoringEnabled, scheduledTime: alarm?.scheduledTime ?? null, periodInMinutes: alarm?.periodInMinutes ?? null,
+    scheduleMinutes, testUntil: scheduleTestUntil > Date.now() ? scheduleTestUntil : null, log: scheduleLog };
+}
+
 async function handleMessage(msg) {
-  if (msg?.type === 'runNow') return startRun('manual');
-  if (msg?.type === 'refresh') { await poll(); return { ok: true }; }
-  if (msg?.type === 'monitoringChanged') { await ensureSchedule(); return { ok: true }; }
-  if (msg?.type === 'nextCheck') return { scheduledTime: (await chrome.alarms.get(SCHEDULE_ALARM))?.scheduledTime ?? null };
-  return { error: 'Unknown message' };
+  await ready;
+  switch (msg?.type) {
+    case 'runNow': return startRun('manual');
+    case 'refresh': await poll(); return { ok: true };
+    case 'scheduleChanged': await syncSettings(); await ensureSchedule(); return scheduleInfo();
+    case 'scheduleInfo': return scheduleInfo();
+    case 'triggerScheduledNow': await onScheduledAlarm('manual-test'); return scheduleInfo();
+    case 'startScheduleTest': await setState({ scheduleTestUntil: Date.now() + Math.min(Math.max(Number(msg.minutes) || 10, 2), 30) * 60_000 }); await ensureSchedule(); return scheduleInfo();
+    case 'stopScheduleTest': await setState({ scheduleTestUntil: 0 }); await ensureSchedule(); return scheduleInfo();
+    case 'testNotification': {
+      const level = await chrome.notifications.getPermissionLevel();
+      if (level !== 'granted') return { error: 'Notifications are blocked for Chrome or this extension in your OS settings.' };
+      await chrome.notifications.create(`csa-test-${Date.now()}`, { type: 'basic', iconUrl: 'icons/icon128.png', title: 'TEST — Cybersecurity Intelligence Agent', message: 'This is a local test notification. No threat was detected.' });
+      return { ok: true };
+    }
+    default: return { error: 'Unknown message' };
+  }
 }

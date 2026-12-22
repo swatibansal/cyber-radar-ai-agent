@@ -19,7 +19,7 @@ cd backend
 npm install
 cp .env.example .env
 npm run token            # paste the output into LOCAL_PAIRING_TOKEN in .env
-npm test                 # 83 offline tests
+npm test                 # 95 offline tests (incl. service-worker scheduler tests)
 npm run run:cli -- --fresh                      # canonical demo in the terminal
 npm run run:cli -- --fresh --scenario campaign  # non-CVE incidents
 npm start                # API on http://127.0.0.1:8787
@@ -33,15 +33,31 @@ mock LLM, a separate `data/mock.db`, and labels every alert `[DEMO]`.
 
 1. Open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, choose `extension/`.
 2. Copy the extension ID into `backend/.env`: `EXTENSION_ORIGIN=chrome-extension://<id>`, then restart `npm start`.
-3. Open the popup → **Settings** → paste the pairing token → **Save token**.
-4. Click **Run now**. You can close the popup; the service worker polls the
+3. Open the popup → **Settings** (a full-page settings tab):
+   1. paste the pairing token;
+   2. under **AI provider**, paste a Gemini, Claude or OpenAI key → **Verify & save key** → pick a model → **Use this model** → select the provider;
+   3. choose the automatic-check interval (default 4 hours).
+4. In the popup, click **Run check now**. You can close the popup; the service worker polls the
    backend and shows the notification. Click it to open the alert details page.
    **Open execution trace** shows every LLM request (full redacted message
    array), response, tool call and result.
 
 ## Live mode and choosing an LLM provider
 
-Set `MOCK_MODE=false` and configure at least one provider in `backend/.env`:
+Set `MOCK_MODE=false`. Configure a provider either in the extension's
+**Settings → AI provider** (recommended), or in `backend/.env`.
+
+**How keys entered in the extension are handled.** The key goes into a
+password field and is sent once, in a POST body over the authenticated loopback
+API, to the backend. The extension never writes it to `chrome.storage` (`sync`
+would upload it to the Google account; `local` is unencrypted on disk) and never
+logs or redisplays it. The backend validates it by listing models (no tokens
+used), stores it in `backend/data/credentials.json` (owner-only `0600`
+permissions, gitignored), returns only a masked hint (`…a1b2`), and redacts it
+from every trace. Saved keys override `.env` values. Remove a key from Settings
+at any time.
+
+`.env` alternative:
 
 | Provider | Variables | Notes |
 |---|---|---|
@@ -63,6 +79,30 @@ npm run smoke -- --source apple            # one source
 npm run e2e -- --provider google           # or anthropic / openai; costs tokens
 npm run e2e -- --provider mock             # harness self-check, no tokens
 ```
+
+## Validating the scheduler
+
+Automatic checks use a recurring `chrome.alarms` alarm (default 240 minutes).
+To check that the scheduler works:
+
+1. **Automated**: `npm test` includes `test/extension.test.js`. It runs the real
+   `extension/background.js` against a simulated Chrome API and checks:
+   - the alarm is created exactly once at 240 min, firing it starts a `scheduled` run, and polling starts and stops;
+   - pending alerts are claimed, shown once with stable IDs and acknowledged;
+   - changing the interval re-creates the alarm, and pausing clears it;
+   - an offline backend keeps the last known schedule, and blocked OS notifications are recorded as failed;
+   - deliveries stuck after a worker restart are reconciled.
+2. **In Chrome, fast**: Settings → **Automatic checks** → **Start test mode
+   (10 min)**. The alarm then fires every minute. Each firing appears in the
+   on-page log with a link to its trace; runs show as *Automatic check* in the
+   popup and `trigger: scheduled` in the trace. Test mode then reverts to your
+   interval. **Run the scheduled check once now** runs the alarm handler directly.
+3. **In Chrome, real**: leave the 4-hour schedule on. Check *Last automatic check*
+   in Settings, or inspect it under `chrome://extensions` → service worker →
+   console: `await chrome.alarms.getAll()`.
+
+Chrome alarms are best-effort: they do not fire while the computer sleeps or
+Chrome is closed, and they run on the next wake.
 
 ## How it works
 

@@ -10,6 +10,7 @@ import { refreshSources, scenarioFetcher, liveFetcher } from './sources/ingest.j
 import { createHttp } from './sources/http.js';
 import { lookupCve } from './sources/adapters/nist-nvd.js';
 import { BACKEND_DIR } from './config.js';
+import { effectiveConfig } from './credentials.js';
 
 export function loadScenario(name) {
   if (!/^[a-z0-9-]+$/.test(name)) throw new Error('Invalid scenario name');
@@ -17,7 +18,7 @@ export function loadScenario(name) {
 }
 
 // Wire the real or mock dependencies from configuration.
-export function defaultDeps(config, store) {
+export function defaultDeps(config, store, creds = null) {
   if (config.mockMode) {
     return {
       clientFactory: () => createMockClient(),
@@ -28,7 +29,9 @@ export function defaultDeps(config, store) {
   const http = createHttp({ timeoutMs: config.limits.sourceTimeoutMs });
   const isKnownFor = (sourceId) => (recordId) => Boolean(store.db.prepare('SELECT 1 FROM source_records WHERE source_id = ? AND source_record_id = ? LIMIT 1').get(sourceId, recordId));
   return {
-    clientFactory: (provider) => createLlmClient(provider, config),
+    // Resolved at run time so keys saved from the extension apply immediately.
+    clientFactory: (provider) => createLlmClient(provider, effectiveConfig(config, creds)),
+    extraSecrets: () => creds?.allKeys() ?? [],
     fetcherFor: () => liveFetcher({ http, options: { nvdApiKey: config.nvdApiKey }, isKnownFor }),
     enrich: (cveId) => lookupCve(cveId, { http, apiKey: config.nvdApiKey }),
   };
@@ -36,7 +39,7 @@ export function defaultDeps(config, store) {
 
 export function createRunner({ store, config, deps, clock = () => new Date() }) {
   const running = new Map();
-  const secrets = [config.openaiApiKey, config.anthropicApiKey, config.googleApiKey, config.nvdApiKey, config.pairingToken];
+  const baseSecrets = [config.openaiApiKey, config.anthropicApiKey, config.googleApiKey, config.nvdApiKey, config.pairingToken];
 
   function startRun({ trigger }) {
     const now = clock();
@@ -58,6 +61,7 @@ export function createRunner({ store, config, deps, clock = () => new Date() }) 
     const runSignal = AbortSignal.timeout(config.limits.runBudgetMs);
     let session = 0;
     const trace = (type, data) => store.appendTrace(runId, session, type, data, Date.now() - started);
+    const secrets = [...baseSecrets, ...(deps.extraSecrets?.() ?? [])]; // redacted from every trace event
     try {
       const now = clock();
       const settings = store.getSettings();

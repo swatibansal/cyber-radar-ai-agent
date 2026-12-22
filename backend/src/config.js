@@ -38,6 +38,8 @@ export function loadConfig(env = process.env) {
     googleApiKey: env.GOOGLE_API_KEY || env.GEMINI_API_KEY || '',
     googleModel: env.GOOGLE_MODEL || '',
     nvdApiKey: env.NVD_API_KEY || '',
+    // API keys entered in the extension are stored here (owner-only file), never in the extension.
+    credentialsPath: env.CREDENTIALS_PATH || path.join(BACKEND_DIR, 'data', 'credentials.json'),
     // Mock and live state are kept in separate databases.
     dbPath: env.DB_PATH || path.join(BACKEND_DIR, 'data', mockMode ? 'mock.db' : 'live.db'),
     limits: {

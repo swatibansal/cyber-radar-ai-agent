@@ -137,3 +137,10 @@ test('trace pruning never removes alerts or dedup keys', async () => {
   await env.run();
   assert.equal(env.store.listAlerts().length, 1);
 });
+
+test('settings can be reset to null', () => {
+  const s = openStore(':memory:');
+  s.patchSettings({ llmProvider: 'google' });
+  s.patchSettings({ llmProvider: null });
+  assert.equal(s.getSettings().llmProvider, null);
+});

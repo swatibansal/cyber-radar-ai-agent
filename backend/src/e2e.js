@@ -16,6 +16,7 @@ import { createRunner, loadScenario } from './runner.js';
 import { createApp } from './server.js';
 import { createLlmClient, createMockClient, providerStatus } from './llm.js';
 import { scenarioFetcher } from './sources/ingest.js';
+import { createCredentialStore, effectiveConfig } from './credentials.js';
 
 const arg = (name, def) => { const i = process.argv.indexOf(`--${name}`); return i >= 0 ? process.argv[i + 1] : def; };
 const provider = arg('provider', 'anthropic');
@@ -31,7 +32,8 @@ const SCENARIOS = [
   { name: 'adversarial', mustAlert: [], status: ['completed', 'incomplete'] },
 ].filter((s) => !only || s.name === only);
 
-const base = loadConfig();
+// Keys saved from the extension settings page take precedence over .env.
+const base = effectiveConfig(loadConfig(), createCredentialStore(loadConfig().credentialsPath));
 // --provider mock checks this harness offline without spending tokens.
 const status = provider === 'mock' ? { configured: true, label: 'mock LLM', model: 'mock' } : providerStatus(base).find((p) => p.id === provider);
 if (!status?.configured) {
@@ -123,7 +125,8 @@ for (const sc of SCENARIOS) {
       const { data: after } = await api('/api/alerts');
       check(after.alerts.length === alertsData.alerts.length, 'second run queues no duplicate', `${again.run.llmCalls} LLM calls`);
     }
-    const leaked = JSON.stringify(trace).includes(base.anthropicApiKey || '\u0000') || JSON.stringify(trace).includes(token);
+    const traceText = JSON.stringify(trace);
+    const leaked = [base.anthropicApiKey, base.openaiApiKey, base.googleApiKey, token].some((s) => s && traceText.includes(s));
     check(!leaked, 'no API key or pairing token in the trace');
   } catch (err) {
     check(false, 'scenario ran to completion', err.message);
