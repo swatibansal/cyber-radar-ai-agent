@@ -194,7 +194,7 @@ test('regression: key saved in demo mode is used after switching to live, with n
   const { c, api } = await boot({ chrome, fetchImpl });
   assert.equal(c.mode, 'demo');
   const saved = await api('POST', '/api/credentials/google', { apiKey: KEY });
-  assert.equal(saved.data.provider.model, 'gemini-3.8-flash', 'newest stable flash model chosen by default');
+  assert.equal(saved.data.provider.model, 'gemini-3.5-flash-lite', 'flash-lite preferred over the (often overloaded) newest flash');
   assert.equal((await api('GET', '/api/settings')).data.settings.llmProvider, 'google');
   await api('POST', '/api/mode', { mode: 'live' });
   assert.equal((await api('GET', '/api/status')).data.settings.llmProvider, 'google', 'provider choice is global, not per mode');
@@ -204,7 +204,7 @@ test('regression: key saved in demo mode is used after switching to live, with n
   assert.doesNotMatch(run.run.error ?? '', /LLM_NOT_CONFIGURED/);
   assert.equal(run.run.status, 'incomplete'); // sources down -> honest incomplete, not all-clear
   assert.equal(run.trace.find((e) => e.type === 'llm_request').data.provider, 'google');
-  assert.deepEqual(llmCalls[0], { path: '/v1beta/models/gemini-3.8-flash:streamGenerateContent', key: KEY });
+  assert.deepEqual(llmCalls[0], { path: '/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent', key: KEY });
   assert.ok(!JSON.stringify(run.trace).includes(KEY));
 });
 

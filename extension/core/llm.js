@@ -425,7 +425,8 @@ export async function listModels(provider, apiKey, { timeoutMs = 15_000, fetchIm
 // Sensible default model after a key is verified (the user can change it).
 // Prefers a fast, inexpensive, tool-capable model from the key's real list.
 const DEFAULT_MODEL_PREFERENCES = {
-  google: [/^gemini-[\d.]+-flash$/, /^gemini-[\d.]+-flash-lite$/, /^gemini-.*flash/],
+  // flash-lite: cheapest and highest-capacity tier; the newest flash is often overloaded (HTTP 503).
+  google: [/^gemini-[\d.]+-flash-lite$/, /^gemini-[\d.]+-flash$/, /^gemini-.*flash/],
   anthropic: [/^claude-opus-5-5$/, /^claude-sonnet-5-5$/, /^claude-/],
   openai: [/^gpt-5(\.\d+)?-mini$/, /^gpt-5(\.\d+)?$/, /^gpt-/],
 };

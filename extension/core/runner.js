@@ -88,9 +88,19 @@ export function createRunner({ store, config, deps, clock = () => new Date() }) 
       const status = results.some((r) => r.status === 'failed') && !results.some((r) => r.status === 'completed') ? 'failed'
         : reasons.length ? 'incomplete' : 'completed';
       const finalText = results.map((r) => r.finalText).filter(Boolean).at(-1) ?? null;
-      const summary = status === 'completed' ? finalText : `${status === 'failed' ? 'Check failed' : 'Check incomplete'} (${reasons.join(', ')}). ${finalText ?? ''}`.trim();
+      // Say *why* in plain words: the LLM error and each degraded source.
+      const llmProblem = results.map((r) => r.detail).filter(Boolean).at(-1);
+      const busy = /\b(503|529|overloaded|high demand|RATE_LIMITED)\b/i.test(llmProblem ?? '');
+      const degraded = coverage.sources.filter((x) => !['healthy', 'disabled'].includes(x.status)).map((x) => `${x.sourceId} (${x.error ?? x.status})`);
+      const details = [
+        llmProblem && `AI provider: ${llmProblem}${busy ? ' — the model is busy; the next check retries, or choose another model in Settings' : ''}`,
+        degraded.length && `Degraded sources: ${degraded.join('; ')}`,
+        backlog && `${backlog} candidate(s) kept for the next check`,
+      ].filter(Boolean).join('. ');
+      const summary = status === 'completed' ? finalText
+        : `${status === 'failed' ? 'Check failed' : 'Check incomplete'}. ${details}${finalText ? `. ${finalText}` : ''} [${reasons.join(', ')}]`.replace(/\. \./g, '.').trim();
       session = 0;
-      trace('run_summary', { status, reasons, summary, usage, sessions: results.length, backlog });
+      trace('run_summary', { status, reasons, summary, usage, sessions: results.length, backlog, llmError: llmProblem ?? null, degradedSources: degraded });
       store.updateRun(runId, { status, finished_at: clock().toISOString(), summary, coverage, usage, sessions: results.length, llm_calls: usage.calls,
         error: status === 'failed' ? reasons.join(', ') : null });
       store.pruneTraces({ keepRuns: config.limits.traceRetentionRuns, keepDays: config.limits.traceRetentionDays, now: clock() });

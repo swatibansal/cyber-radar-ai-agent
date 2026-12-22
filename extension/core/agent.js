@@ -57,7 +57,7 @@ function finalizeRun({ choice, context, trace, usage, step }) {
 
 async function finalizeIncompleteRun({ reason, trace, usage, step, detail }) {
   await trace('decision_summary', { step, status: 'incomplete', reason, detail: detail ?? null });
-  return { status: reason === 'PROVIDER_FAILED' ? 'failed' : 'incomplete', reasons: [reason], finalText: null, steps: step, usage };
+  return { status: reason === 'PROVIDER_FAILED' ? 'failed' : 'incomplete', reasons: [reason], detail: detail ?? null, finalText: null, steps: step, usage };
 }
 
 export async function runAgent({ client, registry, trace, context, now = new Date(), maxSteps = 10, sessionBudgetMs, signal, secrets = [] }) {
@@ -81,7 +81,7 @@ export async function runAgent({ client, registry, trace, context, now = new Dat
     } catch (err) {
       const e = err instanceof LlmError ? err : new LlmError('PROVIDER_ERROR', 'LLM call failed');
       await trace('llm_error', { step, code: e.code, message: e.message, retryAfterSeconds: e.retryAfterSeconds });
-      return finalizeIncompleteRun({ reason: 'PROVIDER_FAILED', trace, usage, step, detail: e.code });
+      return finalizeIncompleteRun({ reason: 'PROVIDER_FAILED', trace, usage, step, detail: `${e.code}: ${redact(e.message, secrets)}` });
     }
 
     const choice = response?.choices?.[0];

@@ -51,6 +51,7 @@ test('partial source outage marks the run incomplete even when an alert is valid
   const { run } = await env.run();
   assert.equal(run.status, 'incomplete');
   assert.match(run.summary, /SOURCE_COVERAGE_INCOMPLETE/);
+  assert.match(run.summary, /Degraded sources: cisa-kev \(SOURCE_UNAVAILABLE: Fixture: CISA KEV feed unreachable\); nist-nvd \(RATE_LIMITED/);
   assert.equal(env.store.listAlerts().length, 1);
   assert.equal(run.coverage.sources.find((s) => s.sourceId === 'nist-nvd').status, 'rate_limited');
 });
@@ -112,6 +113,7 @@ test('provider failure produces a failed terminal status without losing candidat
   const { run, trace } = await env.run();
   assert.equal(run.status, 'failed');
   assert.ok(trace.some((e) => e.type === 'llm_error' && e.data.code === 'RATE_LIMITED'));
+  assert.match(run.summary, /AI provider: RATE_LIMITED: slow down — the model is busy/);
   assert.equal(env.store.getIncident('CVE-2099-12345').state, 'pending');
 });
 
