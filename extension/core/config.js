@@ -2,7 +2,7 @@
 // (time windows, budgets, sources, policy) lives here — never in model text.
 export const DEFAULT_LIMITS = {
   maxStepsPerSession: 10,
-  maxSessionsPerRun: 3,
+  maxSessionsPerRun: 5,
   candidateBatchSize: 2,
   llmTimeoutMs: 25_000, // time to first streamed byte; Chrome allows a service worker 30 s
   sessionBudgetMs: 5 * 60_000,

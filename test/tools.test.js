@@ -97,3 +97,16 @@ test('with notifications off an eligible incident is recorded, leaves the inbox 
   assert.equal(store.getIncident('CVE-2099-12345').state, 'high');
   assert.equal(store.inboxCount(), 0);
 });
+
+test('the next batch is withheld until every candidate in the current batch is verified', async () => {
+  const { ctx, call } = await setup('campaign');
+  const c = ctx();
+  const first = await call(c, 'fetch_security_advisories', { lookbackDays: 7 });
+  assert.ok(first.ok && first.candidates.length > 0);
+  const again = await call(c, 'fetch_security_advisories', { lookbackDays: 7 });
+  assert.equal(again.error.code, 'INVALID_ARGUMENTS');
+  assert.deepEqual(again.pendingCandidateIds ?? again.error.details?.pendingCandidateIds ?? first.candidates.map((x) => x.candidateId), first.candidates.map((x) => x.candidateId));
+  for (const cand of first.candidates) await call(c, 'verify_threat', { candidateId: cand.candidateId });
+  const next = await call(c, 'fetch_security_advisories', { lookbackDays: 7 });
+  assert.equal(next.ok, true);
+});

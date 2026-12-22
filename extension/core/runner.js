@@ -87,7 +87,9 @@ export function createRunner({ store, config, deps, clock = () => new Date() }) 
       const reasons = [...new Set(results.flatMap((r) => r.reasons))];
       if (!coverage.complete) reasons.push('SOURCE_COVERAGE_INCOMPLETE');
       if (backlog) reasons.push(`BACKLOG_REMAINING:${backlog}`);
-      const status = results.some((r) => r.status === 'failed') && !results.some((r) => r.status === 'completed') ? 'failed'
+      // 'failed' only when no session got anywhere; a provider error after
+      // productive sessions is an incomplete run with the rest kept as backlog.
+      const status = results.length && results.every((r) => r.status === 'failed') ? 'failed'
         : reasons.length ? 'incomplete' : 'completed';
       const finalText = results.map((r) => r.finalText).filter(Boolean).at(-1) ?? null;
       // Say *why* in plain words: the LLM error and each degraded source.

@@ -8,7 +8,10 @@ import { nextWatermark } from '../common.js';
 import { extractFacts, exploitedCves } from '../../evidence.js';
 
 const BASE = 'https://source.android.com';
-const URL = `${BASE}/docs/security/bulletin/asb-overview?hl=en`;
+// auto_signin=false: with a browser User-Agent the site otherwise redirects to a
+// Google sign-in flow (accounts.google.com), which an extension fetch can't follow.
+const NO_SIGNIN = 'auto_signin=false';
+const URL = `${BASE}/docs/security/bulletin/asb-overview?hl=en&${NO_SIGNIN}`;
 const HOSTS = ['source.android.com'];
 const MAX_DETAILS = 2;
 
@@ -34,7 +37,7 @@ export default {
     const todo = rows.filter((r) => inWindow(r.date, since) && !isKnown(r.id)).sort((a, b) => a.date.localeCompare(b.date));
     const records = [];
     for (const row of todo.slice(0, MAX_DETAILS)) {
-      const detail = await http(row.url, { allowHosts: HOSTS, allowPaths: ['/docs/security/bulletin/'], maxBytes: 4_000_000, signal });
+      const detail = await http(`${row.url}&${NO_SIGNIN}`, { allowHosts: HOSTS, allowPaths: ['/docs/security/bulletin/'], maxBytes: 4_000_000, signal });
       const text = htmlToText(detail.text);
       const exploited = exploitedCves(text, 'google-android');
       const facts = extractFacts(text, 'google-android');

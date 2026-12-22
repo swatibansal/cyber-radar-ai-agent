@@ -2,31 +2,40 @@
 // + mock LLM by default; --provider uses a real key from env/.env).
 //   npm run run:cli -- --scenario campaign
 //   npm run run:cli -- --provider google --full
+//   npm run run:cli -- --provider google --live   # real sources, like the extension's Live mode
 import { providerKeys, loadScenario, wasmBinary, arg } from './env.js';
 import { openDatabase, loadSqlJs } from '../extension/core/db.js';
 import { openStore } from '../extension/core/store.js';
 import { createConfig } from '../extension/core/config.js';
 import { createRunner } from '../extension/core/runner.js';
 import { createLlmClient, createMockClient } from '../extension/core/llm.js';
-import { scenarioFetcher } from '../extension/core/sources/ingest.js';
+import { scenarioFetcher, liveFetcher } from '../extension/core/sources/ingest.js';
+import { createHttp } from '../extension/core/sources/http.js';
+import { lookupCve } from '../extension/core/sources/adapters/nist-nvd.js';
 
 const provider = arg('provider', 'mock');
 const scenarioName = arg('scenario', 'critical');
 const full = process.argv.includes('--full');
-const scenario = await loadScenario(scenarioName);
+const live = process.argv.includes('--live');
+const scenario = live ? null : await loadScenario(scenarioName);
 const store = openStore(await openDatabase({ SQL: await loadSqlJs({ wasmBinary: wasmBinary() }) }));
-const config = createConfig({ mode: 'demo' });
+const config = createConfig({ mode: live ? 'live' : 'demo' });
+// Live: the same fetch mode the extension uses (follow redirects, final-URL check).
+const http = createHttp({ fetchImpl: fetch, redirectMode: 'follow', timeoutMs: config.limits.sourceTimeoutMs });
+const isKnownFor = (sourceId) => (recordId) => Boolean(store.db.prepare('SELECT 1 FROM source_records WHERE source_id = ? AND source_record_id = ? LIMIT 1').get(sourceId, recordId));
 const creds = providerKeys[provider];
 const runner = createRunner({ store, config, deps: {
   createClient: async () => (provider === 'mock' ? { client: createMockClient(), secrets: [] }
     : { client: createLlmClient(provider, { ...creds, config }), secrets: [creds.apiKey] }),
-  fetcherFor: (now) => scenarioFetcher(scenario, now), enrich: null,
+  resolveProvider: async () => provider,
+  fetcherFor: (now) => (live ? liveFetcher({ http, options: {}, isKnownFor }) : scenarioFetcher(scenario, now)),
+  enrich: live ? (cveId) => lookupCve(cveId, { http }) : null,
 } });
 const { runId } = runner.startRun({ trigger: 'manual' });
 await runner.wait(runId);
 
 const short = (v, n = 220) => { const s = typeof v === 'string' ? v : JSON.stringify(v); return s.length > n ? `${s.slice(0, n)}…` : s; };
-console.log(`\n=== run ${runId} (scenario: ${scenarioName}, llm: ${provider}) ===`);
+console.log(`\n=== run ${runId} (${live ? 'live sources' : `scenario: ${scenarioName}`}, llm: ${provider}) ===`);
 for (const e of store.getTrace(runId)) {
   const d = e.data;
   const head = `#${String(e.seq).padStart(2)} s${e.session ?? 0} +${e.elapsed_ms}ms ${e.type}`;

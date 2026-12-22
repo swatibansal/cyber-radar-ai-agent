@@ -14,7 +14,7 @@ export const TOOL_DEFINITIONS = [
     type: 'function',
     function: {
       name: 'fetch_security_advisories',
-      description: 'Return a bounded batch of pending advisories/incidents from the official source inbox (already refreshed by the scheduler), plus per-source coverage status. Call again while hasMore is true. Coverage that is not complete means the run cannot be reported as all-clear.',
+      description: 'Return a bounded batch of pending advisories/incidents from the official source inbox (already refreshed by the scheduler), plus per-source coverage status. Call verify_threat for every candidate in the batch before fetching again; when hasMore is true, fetch the next batch only after that. Coverage that is not complete means the run cannot be reported as all-clear.',
       parameters: {
         type: 'object',
         properties: { lookbackDays: { type: 'integer', minimum: 1, maximum: 7, description: 'Hint only. The server controls the window and never drops pending work.' } },
@@ -72,6 +72,12 @@ function requireOffered(ctx, id, tool) {
 async function fetchSecurityAdvisories(args, ctx) {
   const { store, limits, coverage } = ctx;
   const healthy = coverage.sources.filter((s) => s.status === 'healthy').length;
+  // Progress before paging: the previous batch must be verified first, so a
+  // session can't spend its whole step budget fetching without deciding.
+  const unverified = [...ctx.offered.keys()].filter((id) => !ctx.verified.has(id));
+  if (unverified.length) {
+    return toolError('INVALID_ARGUMENTS', `Verify the candidates you already have before fetching more: call verify_threat for ${unverified.join(', ')}.`, false, { pendingCandidateIds: unverified });
+  }
   // Never re-offer a candidate already handed to an earlier session of this run.
   const exclude = [...new Set([...ctx.offered.keys(), ...ctx.offeredInRun])];
   const batch = store.inbox({ exclude, limit: limits.candidateBatchSize });
