@@ -6,7 +6,7 @@
 //   node record-demo.mjs narrate    -> .record/narr/*.aiff (VOICE=Samantha by default)
 //   node record-demo.mjs shots      -> .record/shots/*.png, a quick layout check
 //   node record-demo.mjs record     -> .record/raw/*.webm, one per shot (about 4 minutes, headless)
-//   node record-demo.mjs assemble   -> ../../dist/cyber-radar-demo-draft.mp4
+//   node record-demo.mjs assemble   -> ../../dist/cyber-radar-demo-draft.mp4 (the copy committed in this folder is a smaller re-encode: crf 27, 96k AAC)
 //
 // Limits of the draft: no API key is entered, so shots 6 and 8 show the Live setup state rather than
 // a real key save and a live run; Chrome OS notifications are not captured. Re-record those shots by hand.

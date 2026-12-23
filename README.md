@@ -60,7 +60,7 @@ The extension itself never reads files or environment variables.
 
 Demo scenarios: `critical`, `noncritical`, `source-failure`, `campaign`, `adversarial`.
 
-`docs/demo/` holds the demo-video kit (slides, shot list, narration) and `record-demo.mjs`, which records a narrated draft of the video from the real extension in headless Chromium.
+`docs/demo/` holds the demo-video kit (slides, shot list, narration), `record-demo.mjs`, which records a narrated draft of the video from the real extension in headless Chromium, and the current draft itself: [`docs/demo/cyber-radar-demo-draft.mp4`](docs/demo/cyber-radar-demo-draft.mp4) (3:58, 1080p, synthesized voice). Two shots in the draft show the Live setup state rather than a real key save and live run; those are recorded by hand.
 
 ## Architecture
 
