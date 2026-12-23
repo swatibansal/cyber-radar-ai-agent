@@ -10,7 +10,8 @@ function renderDetail(a) {
     ['Recommended action', d.mitigation], ['Delivery', `${a.deliveryStatus ?? 'unknown'}${a.deliveryError ? ` — ${a.deliveryError}` : ''}`],
     ['Created', fmtTime(a.createdAt)],
   ];
-  $('detail').replaceChildren(
+  // replaceChildren() would render a null child as the text "null"; el() drops it.
+  $('detail').replaceChildren(el('div', {},
     el('h2', { text: a.title }),
     a.correctedAt ? el('p', { class: 'warn', text: `Corrected ${fmtTime(a.correctedAt)}: the source withdrew or corrected this advisory.` }) : null,
     el('pre', { class: 'message', text: a.message }),
@@ -18,7 +19,7 @@ function renderDetail(a) {
     d.agentSummary ? el('p', { class: 'muted' }, el('strong', { text: 'Agent summary (model wording, supplementary): ' }), d.agentSummary) : null,
     el('h3', { text: 'Official sources' }),
     el('ul', {}, ...(d.sourceUrls || []).map(safeLink).filter(Boolean).map((l) => el('li', {}, l))),
-  );
+  ));
 }
 
 async function renderReview() {

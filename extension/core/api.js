@@ -1,7 +1,7 @@
 // In-extension API. Extension pages send { method, path, body } messages to
-// the service worker, which dispatches them here. Same routes as the former
-// local HTTP backend, minus the network: no listener, no CORS, no pairing
-// token. The service worker only accepts messages from its own pages.
+// the service worker, which dispatches them here. HTTP-style routes without
+// the network: no listener, no CORS. The service worker only accepts
+// messages from its own pages.
 import { validate } from './schema.js';
 import { SOURCES } from './sources/registry.js';
 import { providerStatus, PROVIDERS, PROVIDER_ORIGINS, PROVIDER_LABELS, MODEL_ID, listModels, LlmError, pickDefaultModel } from './llm.js';

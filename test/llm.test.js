@@ -228,3 +228,46 @@ test('model lists and defaults: unusable OpenAI models are hidden; Claude defaul
   assert.deepEqual(await listModels('openai', 'sk-test-openai-0123456789', { fetchImpl: fake }), ['gpt-5-mini', 'o4-mini']);
   assert.equal(pickDefaultModel('anthropic', ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']), 'claude-sonnet-5-5');
 });
+
+// Gemini puts its rate-limit details in the body (google.rpc.RetryInfo and
+// QuotaFailure), not in a Retry-After header. A shape taken from live responses.
+const gemini429 = (retryDelay, quotaId, extra = {}) => JSON.stringify({ error: { code: 429, status: 'RESOURCE_EXHAUSTED',
+  message: 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits.',
+  details: [
+    { '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ quotaMetric: 'generativelanguage.googleapis.com/generate_content_free_tier_requests', quotaId, quotaDimensions: { model: 'gemini-3.5-flash-lite', location: 'global' }, quotaValue: extra.quotaValue ?? '15' }] },
+    ...(retryDelay ? [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay }] : []),
+  ] } });
+
+test('Gemini 429: the body retry delay is honoured and the quota is named; a daily quota is not retried', async () => {
+  const { retryDelayMs } = await import('../extension/core/llm.js');
+  let n = 0;
+  const perMinute = async () => { n++; return n === 1 ? new Response(gemini429('0.2s', 'GenerateRequestsPerMinutePerProjectPerModel-FreeTier'), { status: 429 })
+    : new Response(`data: ${JSON.stringify({ candidates: [{ content: { role: 'model', parts: [{ text: 'ok' }] }, finishReason: 'STOP' }] })}\n\n`, { status: 200 }); };
+  const client = createLlmClient('google', { apiKey: 'AIzaTESTtestTESTtest0123456789', model: 'gemini-3.5-flash-lite', config, fetchImpl: perMinute });
+  const res = await client.complete(request);
+  assert.equal(n, 2, 'retried once after the body retry delay');
+  assert.equal(res.choices[0].message.content, 'ok');
+
+  let m = 0;
+  const perDay = async () => { m++; return new Response(gemini429('43200s', 'GenerateRequestsPerDayPerProjectPerModel-FreeTier', { quotaValue: '20' }), { status: 429 }); };
+  await assert.rejects(createLlmClient('google', { apiKey: 'AIzaTESTtestTESTtest0123456789', model: 'gemini-3.5-flash-lite', config, fetchImpl: perDay }).complete(request),
+    (e) => e instanceof LlmError && e.code === 'RATE_LIMITED' && e.quota?.perDay === true && /free tier.*20 requests per day.*gemini-3\.5-flash-lite/i.test(e.message) && !/AIza|head to/.test(e.message));
+  assert.equal(m, 1, 'a daily quota is not retried: waiting a minute cannot help');
+
+  // Delay policy: hinted delay + margin, capped at about a minute; hints beyond that give up.
+  const err = (retryAfterSeconds, quota = null) => new LlmError('RATE_LIMITED', 'x', { retryAfterSeconds, quota });
+  assert.equal(retryDelayMs(err(36), 1), 37_000);
+  assert.equal(retryDelayMs(err(null), 1), 5_000);
+  assert.equal(retryDelayMs(err(null), 3), 30_000);
+  assert.equal(retryDelayMs(err(600), 1), null);
+  assert.equal(retryDelayMs(err(10, { perDay: true }), 1), null);
+  assert.equal(retryDelayMs(new LlmError('PROVIDER_ERROR', 'x', { status: 503 }), 2), 4_000);
+});
+
+test('a rate-limit wait is cut short when the call is aborted, and the provider error is what surfaces', async () => {
+  const slow = async () => new Response(gemini429('30s', 'GenerateRequestsPerMinutePerProjectPerModel-FreeTier'), { status: 429 });
+  const client = createLlmClient('google', { apiKey: 'AIzaTESTtestTESTtest0123456789', model: 'gemini-3.5-flash-lite', config, fetchImpl: slow });
+  const started = Date.now();
+  await assert.rejects(client.complete(request, { signal: AbortSignal.timeout(100) }), (e) => e instanceof LlmError && e.code === 'RATE_LIMITED');
+  assert.ok(Date.now() - started < 5_000, 'did not sleep the full retry delay');
+});

@@ -10,7 +10,7 @@ build of an LLM agent with an explicit loop and no agent frameworks.
 > computer is awake, covers only the sources listed below, and does not detect
 > breaches on your devices.
 
-Status, test results, source coverage and remaining work are in `PROGRESS.md`.
+Source coverage, verification results and known limitations are in [Status](#status) below. Contributor and agent guidance is in `CLAUDE.md`; vulnerability reports go through `SECURITY.md`.
 
 ## Install (unpacked, for development)
 
@@ -35,6 +35,7 @@ What is sent where is described in the extension's **Privacy** page (`extension/
 - **Never used:** `chrome.storage.sync` (which would upload to your Google account), localStorage, URLs, logs, traces or notification text. Only the last four characters are shown.
 - **Where it's sent:** only to that provider's API origin. Access to the origin is requested when you save the key and removed when you remove it.
 - **Tip:** use a dedicated key with a spending limit. LLM usage is billed to your provider account (a typical check costs a few thousand tokens).
+- **Rate limits:** the first live check works through a seven-day backlog and can hit a free-tier per-minute quota. The extension waits for the provider's retry hint (up to about a minute per call) and keeps unfinished candidates for the next check. A used-up daily quota is reported as such; choose another model or enable billing.
 
 What device protection does *not* protect against: someone with full control of
 your computer account can use the extension as you. Passphrase mode raises that bar.
@@ -43,7 +44,7 @@ your computer account can use the extension as you. Passphrase mode raises that 
 
 ```bash
 npm install        # dev tooling only (sql.js for tests and vendoring)
-npm test           # 111 offline tests; run the real core in Node with the same sql.js build
+npm test           # 115 offline tests; run the real core in Node with the same sql.js build
 npm run run:cli -- --scenario campaign            # print a demo run's trace
 npm run smoke                                     # live check of every enabled source (internet)
 npm run e2e -- --provider google                  # real LLM end to end (costs tokens)
@@ -59,11 +60,13 @@ The extension itself never reads files or environment variables.
 
 Demo scenarios: `critical`, `noncritical`, `source-failure`, `campaign`, `adversarial`.
 
+`docs/demo/` holds the demo-video kit (slides, shot list, narration) and `record-demo.mjs`, which records a narrated draft of the video from the real extension in headless Chromium.
+
 ## Architecture
 
 ```
 popup / settings / trace / alerts ──runtime messages──► service worker (ES module)
-  chrome.alarms (240 min) ─────────────────────────────►  ├─ API router (same routes as the old HTTP API)
+  chrome.alarms (240 min) ─────────────────────────────►  ├─ API router ({method, path, body} messages)
                                                           ├─ runner: deterministic source prefetch → bounded agent sessions
                                                           │    └─ explicit loop ⇄ your LLM (streamed fetch)
                                                           ├─ SQLite (sql.js WASM) ⇄ IndexedDB
@@ -124,6 +127,34 @@ FTC, SEC Investor.gov, Treasury OFAC, Apple, Google Chrome, Android, Microsoft
 MSRC (RSS + CVRF exploitation data), AWS (RSS + archive catch-up), GitHub
 Advisory Database. NSA is registered but disabled: its feed blocks automated
 clients, and joint NSA/CISA advisories still arrive via CISA.
+
+## Status
+
+Version 0.3.1. Phase 1 (the standalone extension) is complete and tested; it has not been submitted to the Chrome Web Store.
+
+| Check | Latest result |
+|---|---|
+| `npm test` | 115 passing, offline |
+| `npm run smoke` (2026-12-22) | 14/14 enabled sources pass; NSA disabled |
+| `npm run e2e -- --provider google` (2026-12-23) | all scenarios pass with `gemini-3.5-flash-lite`; the canonical fixture takes 5 LLM calls |
+| Claude and OpenAI adapters | unit-tested against recorded stream shapes; not yet run end to end with a real key |
+
+Source coverage, per source: fixture tests plus a passing live smoke check. Notes from the live checks: NVD can approach the 25 s request limit and is then reported degraded for that run; Apple detail fetches are capped per run and continue on the next check; CISA advisories and AWS use bounded index/archive catch-up when their feeds' retention is short; Microsoft exploitation data comes from the CVRF document, downloaded only when a monthly document changes.
+
+Known limitations:
+
+- Runs only while Chrome is open and the computer is awake; Chrome alarms are best-effort.
+- Browser fetch cannot inspect DNS answers, so private-address checks apply only to the Node scripts; the extension relies on fixed HTTPS allowlists, final-URL validation and no redirects for requests carrying secrets.
+- Device-protection mode does not defend against someone who controls your OS account; passphrase mode raises that bar.
+- NVD discovery queries CVSS v3 critical only; CVEs with only a CVSS v4 score are found through KEV and vendor sources.
+- The first live check works through a seven-day backlog over several sessions and may need more than one check (and, on a free-tier key, may wait on per-minute rate limits).
+- The review queue lets you dismiss or requeue items that lacked evidence; it cannot approve an alert, by design.
+
+Before a Web Store listing: host the privacy text publicly, justify each host permission and `'wasm-unsafe-eval'` (sql.js), add screenshots, and run a small opt-in pilot.
+
+## Contributing
+
+Issues and pull requests are welcome. Keep the agent loop explicit, add a test with every change, run `npm test` (and `npm run e2e` for LLM changes), and never commit keys or `.env` files. See `CLAUDE.md` for the design rules and `SECURITY.md` for reporting vulnerabilities.
 
 ## License
 

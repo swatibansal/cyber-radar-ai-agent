@@ -1,5 +1,5 @@
 // Developer scripts only (the extension never reads files or env vars).
-// Loads ./.env (or the legacy ./backend/.env) and returns provider keys/models.
+// Loads ./.env and returns provider keys/models.
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,9 +7,9 @@ import { lookup } from 'node:dns/promises';
 import { loadSqlJs } from '../extension/core/db.js';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-for (const f of ['.env', 'backend/.env']) {
-  const p = path.join(ROOT, f);
-  if (existsSync(p)) { process.loadEnvFile(p); break; }
+{
+  const p = path.join(ROOT, '.env');
+  if (existsSync(p)) process.loadEnvFile(p);
 }
 export const env = process.env;
 export const providerKeys = {

@@ -1,8 +1,11 @@
 {
   "name": "cyber-radar-ai-agent",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/swatibansal/cyber-radar-ai-agent.git" },
+  "homepage": "https://github.com/swatibansal/cyber-radar-ai-agent",
+  "bugs": "https://github.com/swatibansal/cyber-radar-ai-agent/issues",
   "type": "module",
   "description": "Standalone (BYOK) Chrome extension: cybersecurity intelligence agent with an explicit LLM loop.",
   "engines": { "node": ">=22.13" },

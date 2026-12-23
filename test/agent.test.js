@@ -214,3 +214,36 @@ test('a busy model is swapped once for the fallback model, and the run continues
   assert.equal(run.status, 'completed');
   assert.equal(env.store.listAlerts().length, 1);
 });
+
+test('candidates offered to a session that the provider failed are re-offered to the fallback session', async () => {
+  // The busy model fetches a batch, then the provider rate limits it: those
+  // candidates must not be skipped for the rest of the run.
+  const busy = createScriptedClient([assistantCalls(toolCall('b1', 'fetch_security_advisories', { lookbackDays: 7 })),
+    new LlmError('RATE_LIMITED', 'LLM provider rate limited the request: free tier limit of 15 requests per minute', { retryAfterSeconds: 36 })]);
+  busy.model = 'gemini-busy';
+  const good = createMockClient();
+  good.model = 'gemini-fallback';
+  const env = await makeEnv({ scenario: 'critical', client: busy });
+  env.runner = createRunner({ store: env.store, config: env.config, clock: () => new Date(NOW), deps: {
+    createClient: async () => ({ client: busy, secrets: [], fallback: () => good }), fetcherFor: (now) => scenarioFetcher(loadScenario('critical'), now), enrich: null } });
+  const { runId } = env.runner.startRun({ trigger: 'manual' });
+  await env.runner.wait(runId);
+  const run = env.store.getRun(runId);
+  assert.equal(run.status, 'completed', run.summary);
+  assert.equal(env.store.listAlerts().length, 1, 'the alert came from a candidate first offered to the failed session');
+});
+
+test('when the fallback model is rate limited too, the summary names both models and the quota', async () => {
+  const limited = (model) => { const c = createScriptedClient(() => new LlmError('RATE_LIMITED', 'LLM provider rate limited the request: free tier limit of 20 requests per day for gemini-fallback', { quota: { perDay: true } })); c.model = model; return c; };
+  const env = await makeEnv({ scenario: 'critical', client: limited('gemini-chosen') });
+  env.runner = createRunner({ store: env.store, config: env.config, clock: () => new Date(NOW), deps: {
+    createClient: async () => ({ client: limited('gemini-chosen'), secrets: [], fallback: () => limited('gemini-fallback') }), fetcherFor: (now) => scenarioFetcher(loadScenario('critical'), now), enrich: null } });
+  const { runId } = env.runner.startRun({ trigger: 'manual' });
+  await env.runner.wait(runId);
+  const run = env.store.getRun(runId);
+  assert.equal(run.status, 'failed');
+  assert.match(run.summary, /AI provider \(mock\/gemini-chosen, then the fallback model gemini-fallback\): RATE_LIMITED: .*20 requests per day/);
+  assert.match(run.summary, /daily quota/i);
+  assert.doesNotMatch(run.summary, /the next check retries, or choose/);
+  assert.equal(env.store.getIncident('CVE-2099-12345').state, 'pending');
+});

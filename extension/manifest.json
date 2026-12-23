@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Cyber Radar — Security Intelligence Agent",
   "short_name": "Cyber Radar",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Bring-your-own-key agent that alerts you only about new, verified, actionable critical security risks from official sources.",
   "homepage_url": "https://github.com/swatibansal/cyber-radar-ai-agent",
   "permissions": [

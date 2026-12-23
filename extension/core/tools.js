@@ -1,5 +1,5 @@
 // Tool registry: native Chat Completions function definitions + independent
-// JavaScript handlers. dispatch() parses JSON, validates with Ajv, enforces
+// JavaScript handlers. dispatch() parses JSON, validates against the schema, enforces
 // session rules, and converts every failure into a structured error result.
 // Schema validation is not authorization: handlers re-check server state.
 import { validate } from './schema.js';

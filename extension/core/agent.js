@@ -55,9 +55,9 @@ function finalizeRun({ choice, context, trace, usage, step }) {
   return { status, reasons, finalText: choice.message?.content ?? null, steps: step, usage };
 }
 
-async function finalizeIncompleteRun({ reason, trace, usage, step, detail }) {
+async function finalizeIncompleteRun({ reason, trace, usage, step, detail, error = null }) {
   await trace('decision_summary', { step, status: 'incomplete', reason, detail: detail ?? null });
-  return { status: reason === 'PROVIDER_FAILED' ? 'failed' : 'incomplete', reasons: [reason], detail: detail ?? null, finalText: null, steps: step, usage };
+  return { status: reason === 'PROVIDER_FAILED' ? 'failed' : 'incomplete', reasons: [reason], detail: detail ?? null, error, finalText: null, steps: step, usage };
 }
 
 export async function runAgent({ client, registry, trace, context, now = new Date(), maxSteps = 10, sessionBudgetMs, signal, secrets = [] }) {
@@ -80,8 +80,9 @@ export async function runAgent({ client, registry, trace, context, now = new Dat
       response = await client.complete({ messages, tools: registry.definitions }, { signal: callSignal });
     } catch (err) {
       const e = err instanceof LlmError ? err : new LlmError('PROVIDER_ERROR', 'LLM call failed');
-      await trace('llm_error', { step, code: e.code, message: e.message, retryAfterSeconds: e.retryAfterSeconds });
-      return finalizeIncompleteRun({ reason: 'PROVIDER_FAILED', trace, usage, step, detail: `${e.code}: ${redact(e.message, secrets)}` });
+      await trace('llm_error', { step, code: e.code, message: redact(e.message, secrets), retryAfterSeconds: e.retryAfterSeconds, quota: e.quota ?? null });
+      return finalizeIncompleteRun({ reason: 'PROVIDER_FAILED', trace, usage, step, detail: `${e.code}: ${redact(e.message, secrets)}`,
+        error: { code: e.code, retryAfterSeconds: e.retryAfterSeconds, quota: e.quota ?? null } });
     }
 
     const choice = response?.choices?.[0];

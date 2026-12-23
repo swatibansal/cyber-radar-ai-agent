@@ -68,7 +68,7 @@
   td.t { font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--ink-2); }
   td .say { display: block; }
   .kind { display: inline-block; font: 600 12px var(--display); letter-spacing: .05em; text-transform: uppercase; padding: 2px 8px; border-radius: 4px; }
-  .kind.slide { background: var(--signal-soft); color: var(--signal); }
+  .kind.deck { background: var(--signal-soft); color: var(--signal); }
   .kind.screen { background: var(--rule); color: var(--ink); }
 
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
@@ -102,8 +102,8 @@
   .slide .pill.hot { border-color: var(--signal); color: #f09aa3; }
   .slide .foot { position: absolute; left: 7cqw; right: 7cqw; bottom: 3.2cqw; display: flex; justify-content: space-between; font-size: 1.5cqw; color: var(--stage-muted); font-family: var(--display); letter-spacing: .05em; text-transform: uppercase; }
   .slide .small { font-size: 1.7cqw; color: var(--stage-muted); }
-  .slide table { width: 100%; font-size: 1.9cqw; border-collapse: collapse; }
-  .slide th, .slide td { border-bottom: 1px solid var(--stage-rule); padding: .9cqw .6cqw; text-align: left; vertical-align: top; color: var(--stage-ink); }
+  .slide table { width: 100%; font-size: 1.7cqw; border-collapse: collapse; }
+  .slide th, .slide td { border-bottom: 1px solid var(--stage-rule); padding: .7cqw .6cqw; text-align: left; vertical-align: top; color: var(--stage-ink); }
   .slide th { font-family: var(--display); font-weight: 600; letter-spacing: .05em; text-transform: uppercase; font-size: 1.5cqw; color: var(--stage-muted); }
   .slide .flow { display: flex; align-items: center; gap: 1.6cqw; flex-wrap: wrap; font-family: var(--mono); font-size: 1.9cqw; }
   .slide .flow span { border: 1px solid var(--stage-rule); border-radius: .6cqw; padding: .9cqw 1.4cqw; }
@@ -177,10 +177,10 @@
       <table>
         <thead><tr><th style="width:70px">Time</th><th style="width:110px">Shot</th><th>On screen</th><th>Say</th></tr></thead>
         <tbody>
-          <tr><td class="t">0:00</td><td><span class="kind slide">Slide 1</span></td>
+          <tr><td class="t">0:00</td><td><span class="kind deck">Slide 1</span></td>
             <td>Title slide. Hold 4 s before speaking.</td>
             <td><span class="say">Every week there are hundreds of security advisories. Maybe two of them matter to you. Cyber Radar is a Chrome extension that reads the official sources and notifies you only when something is new, verified, and critical. It uses an AI model with your own API key, and there's no server behind it.</span></td></tr>
-          <tr><td class="t">0:20</td><td><span class="kind slide">Slide 2</span></td>
+          <tr><td class="t">0:20</td><td><span class="kind deck">Slide 2</span></td>
             <td>"The problem" slide.</td>
             <td><span class="say">Most alert feeds fail in one of two ways. They send everything, so you stop reading. Or they send a score, like CVSS 9.8, which says nothing about whether you can act. Cyber Radar asks three questions: is this confirmed by an official source, does it affect products like mine, and is there a concrete action I can take today?</span></td></tr>
           <tr><td class="t">0:45</td><td><span class="kind screen">Screen</span></td>
@@ -189,22 +189,22 @@
           <tr><td class="t">1:25</td><td><span class="kind screen">Screen</span></td>
             <td>Open <strong>Execution trace</strong>. Expand "LLM request" at step 3 and show the messages array growing. Expand a tool result.</td>
             <td><span class="say">This is my favourite part. Every run has a full execution trace. You can see each call to the model, the tools it asked for, and the exact result it got back. Notice the message history grows each step: 2, 4, 6, 8, 10 messages. The model never acts on something it didn't see. Your API key never appears here; anything sensitive is redacted before it's stored.</span></td></tr>
-          <tr><td class="t">2:05</td><td><span class="kind slide">Slide 3 → 4</span></td>
+          <tr><td class="t">2:05</td><td><span class="kind deck">Slide 3 → 4</span></td>
             <td>"How a check runs" flow, then "Who decides" policy table.</td>
             <td><span class="say">Under the hood it's a small agent loop with four tools. The model chooses the order, but it can't invent anything: the tools only return evidence the extension fetched itself. And the decision to notify is not the model's. A fixed policy checks the evidence: confirmed exploitation, or an urgent vendor patch, or a confirmed campaign, like SIM-swap fraud from the FBI. No CVSS needed for those. If evidence is missing, it goes to a review queue instead of your notifications.</span></td></tr>
           <tr><td class="t">2:40</td><td><span class="kind screen">Screen</span></td>
             <td>Settings. Select <strong>Live</strong>. Paste the Gemini key, click <strong>Verify &amp; save key</strong>. Accept Chrome's permission prompt. Show the model list, keep the default.</td>
             <td><span class="say">To monitor real sources, switch to Live and add a key: Gemini, Claude, or OpenAI. Chrome asks for permission to reach that one provider, and only that one. The key is verified by listing the models, which is free, and a sensible default model is picked. It's stored encrypted on this device, and only the last four characters are ever shown again.</span></td></tr>
-          <tr><td class="t">3:20</td><td><span class="kind slide">Slide 5</span></td>
+          <tr><td class="t">3:20</td><td><span class="kind deck">Slide 5</span></td>
             <td>"Your key stays yours" slide.</td>
             <td><span class="say">Three things about your key. One, it's encrypted with AES-256 using a key that can't be exported from your browser profile; or, if you prefer, with a passphrase that's never stored. Two, it goes only to the provider's API, never to me, never to a sync server. Three, you pay the provider directly, so a check costs a fraction of a cent on a small model. Use a key with a spending limit.</span></td></tr>
           <tr><td class="t">3:45</td><td><span class="kind screen">Screen</span></td>
             <td>Popup: <strong>Run check now</strong> in Live mode. While it runs, open <strong>Alerts &amp; review</strong>. Return to the popup for the result and the coverage line (e.g. "14/14 enabled sources healthy").</td>
             <td><span class="say">A live check reads fourteen official sources: CISA, NVD, FBI, FTC, SEC, Treasury, Apple, Chrome, Android, Microsoft, AWS, GitHub and NIST. The popup tells you which were healthy. On most days the honest result is "no new verified critical alerts", and the extension says exactly that. If a source was down, it says "check incomplete" instead of pretending everything is fine.</span></td></tr>
-          <tr><td class="t">4:20</td><td><span class="kind slide">Slide 6 → 9</span></td>
+          <tr><td class="t">4:20</td><td><span class="kind deck">Slide 6 → 9</span></td>
             <td>Sources slide, schedule slide, privacy slide, limits slide. About 8 s each.</td>
             <td><span class="say">It checks every four hours by default, with a test mode that fires every minute so you can verify the scheduler works. Privacy is simple: no account, no analytics, no server; advisory text goes to the AI provider you chose, and nothing else leaves your machine. And the limits: it runs only while Chrome is open, it covers the sources listed, and it's not antivirus. It tells you when an official source says to act.</span></td></tr>
-          <tr><td class="t">4:50</td><td><span class="kind slide">Slide 10</span></td>
+          <tr><td class="t">4:50</td><td><span class="kind deck">Slide 10</span></td>
             <td>Outro with the repository address. Hold 5 s.</td>
             <td><span class="say">Cyber Radar is open source under the MIT licence. The link is in the description, along with the install steps. If you try it, tell me which sources you'd add next.</span></td></tr>
         </tbody>

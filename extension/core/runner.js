@@ -54,9 +54,11 @@ export function createRunner({ store, config, deps, clock = () => new Date() }) 
       let client;
       let fallback = null;
       let usedFallback = false;
+      let chosenModel = null;
       try {
         const made = await deps.createClient(provider);
         client = made.client;
+        chosenModel = client.model ?? null;
         fallback = made.fallback ?? null;
         secrets = [...secrets, ...(made.secrets ?? [])];
       } catch (err) {
@@ -86,6 +88,9 @@ export function createRunner({ store, config, deps, clock = () => new Date() }) 
           sessionBudgetMs: config.limits.sessionBudgetMs, signal: runSignal, secrets });
         results.push(result);
         for (const k of Object.keys(usage)) usage[k] += result.usage[k] ?? 0;
+        // Candidates this session fetched but never decided on are still pending
+        // work: a later session of this run (e.g. on the fallback model) may take them.
+        for (const id of context.offered.keys()) if (!context.verified.has(id)) offeredInRun.delete(id);
         // A busy or unresponsive model: switch once to the provider's recommended
         // model (chosen when the key was saved) and try again. Then stop and keep the backlog.
         if (result.status === 'failed' && fallback && !usedFallback && BUSY.test(result.detail ?? '')) {
@@ -110,11 +115,16 @@ export function createRunner({ store, config, deps, clock = () => new Date() }) 
         : reasons.length ? 'incomplete' : 'completed';
       const finalText = results.map((r) => r.finalText).filter(Boolean).at(-1) ?? null;
       // Say *why* in plain words: the LLM error and each degraded source.
-      const llmProblem = results.map((r) => r.detail).filter(Boolean).at(-1);
-      const busy = BUSY.test(llmProblem ?? '');
+      const failed = results.filter((r) => r.detail).at(-1);
+      const llmProblem = failed?.detail;
+      const dailyQuota = failed?.error?.code === 'RATE_LIMITED' && failed.error.quota?.perDay;
+      const busy = !dailyQuota && BUSY.test(llmProblem ?? '');
+      const advice = dailyQuota ? ' — this model\'s daily quota is used up; it resets within a day, or choose another model or provider in Settings'
+        : busy ? ' — the model is busy; the next check retries, or choose another model in Settings' : '';
+      const models = `${provider}/${chosenModel ?? 'unknown'}${usedFallback ? `, then the fallback model ${client?.model ?? 'unknown'}` : ''}`;
       const degraded = coverage.sources.filter((x) => !['healthy', 'disabled'].includes(x.status)).map((x) => `${x.sourceId} (${x.error ?? x.status})`);
       const details = [
-        llmProblem && `AI provider (${provider}/${client?.model ?? 'unknown'}${usedFallback ? ', after trying the fallback model too' : ''}): ${llmProblem}${busy ? ' — the model is busy; the next check retries, or choose another model in Settings' : ''}`,
+        llmProblem && `AI provider (${models}): ${llmProblem}${advice}`,
         degraded.length && `Degraded sources: ${degraded.join('; ')}`,
         backlog && `${backlog} candidate(s) kept for the next check`,
       ].filter(Boolean).join('. ');

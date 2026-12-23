@@ -281,7 +281,7 @@ export function openStore(db, { onCommit = () => {} } = {}) {
       const holder = store.leaseHolder('run', now);
       const rows = q("SELECT id FROM runs WHERE status = 'running'").all().filter((r) => r.id !== holder);
       for (const r of rows) {
-        store.updateRun(r.id, { status: 'failed', finished_at: now.toISOString(), error: 'ABANDONED: backend stopped before the run finished; pending candidates were retained.' });
+        store.updateRun(r.id, { status: 'failed', finished_at: now.toISOString(), error: 'ABANDONED: the extension stopped before the run finished; pending candidates were retained.' });
       }
       return rows.map((r) => r.id);
     },

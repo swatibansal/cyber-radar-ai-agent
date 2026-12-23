@@ -1,7 +1,7 @@
 // Version-controlled official source registry (CLAUDE.md §7.1).
 // `endpointVerified` records whether the exact feed URL/format was observed
 // during implementation (2026-12-21). `liveSmoke` is filled by `npm run smoke`
-// results in PROGRESS.md — a source is only "covered" after fixture tests AND
+// results in the README Status section — a source is only "covered" after fixture tests AND
 // a passing live smoke check.
 import cisaKev from './adapters/cisa-kev.js';
 import nistNvd from './adapters/nist-nvd.js';

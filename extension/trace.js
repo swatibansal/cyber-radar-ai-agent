@@ -43,7 +43,7 @@ function renderEvent(e) {
 async function load(runId) {
   const { data } = await csaApi(`/api/runs/${encodeURIComponent(runId)}`);
   const r = data.run;
-  const links = (r.coverage?.sources ?? []).filter((s) => s.status !== 'healthy');
+  const links = (r.coverage?.sources ?? []).filter((s) => !['healthy', 'disabled'].includes(s.status));
   $('summary').replaceChildren(el('p', { class: r.status === 'completed' ? 'ok' : r.status === 'running' ? 'info' : 'warn', text: `${r.status.toUpperCase()} · ${r.trigger} · ${r.mode} · ${fmtTime(r.startedAt)} · LLM calls ${r.llmCalls} · tokens ${r.usage?.total_tokens ?? 0}` }),
     el('p', { text: r.summary ?? r.error ?? '' }),
     ...links.map((s) => el('p', { class: 'small warn', text: `Degraded: ${s.sourceId} (${s.status}) ${s.error ?? ''}` })));

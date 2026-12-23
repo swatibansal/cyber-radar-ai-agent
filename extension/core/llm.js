@@ -14,12 +14,13 @@
 // canonical assistant message as `provider_content` and reuse it verbatim.
 
 export class LlmError extends Error {
-  constructor(code, message, { retryAfterSeconds = null, status = null, midStream = false } = {}) {
+  constructor(code, message, { retryAfterSeconds = null, status = null, midStream = false, quota = null } = {}) {
     super(message);
     this.code = code; // RATE_LIMITED | TIMEOUT | PROVIDER_ERROR | AUTH_ERROR | MALFORMED_RESPONSE | NOT_CONFIGURED
     this.retryAfterSeconds = retryAfterSeconds;
     this.status = status;
     this.midStream = midStream; // failed after the reply started arriving
+    this.quota = quota; // rate limits: { id, value, perMinute, perDay, freeTier, model } when the provider says which quota
   }
 }
 
@@ -29,7 +30,13 @@ export const PROVIDER_LABELS = { openai: 'OpenAI', anthropic: 'Anthropic Claude'
 // Model IDs, not display names ("gemini-3.5-flash-lite", not "Gemini 3.5 Flash-Lite").
 export const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:\/-]{0,127}$/;
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Abortable wait: a rate-limit pause must not outlive the session's deadline.
+const sleep = (ms, signal) => new Promise((resolve, reject) => {
+  if (signal?.aborted) return reject(signal.reason);
+  const onAbort = () => { clearTimeout(timer); reject(signal.reason); };
+  const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
+  signal?.addEventListener('abort', onAbort, { once: true });
+});
 const parseArgs = (s) => { try { return JSON.parse(s || '{}'); } catch { return {}; } };
 const MAX_STREAM_BYTES = 8_000_000;
 
@@ -40,8 +47,50 @@ const scrub = (text, secret) => {
   return s.replace(/(sk-[\w-]{8,}|sk-ant-[\w-]{8,}|AIza[\w-]{20,}|key=[^&\s]+)/g, '[REDACTED]').replace(/\s+/g, ' ').slice(0, 240);
 };
 
-function classifyHttp(status, message, retryAfter) {
-  if (status === 429) return new LlmError('RATE_LIMITED', 'LLM provider rate limited the request', { retryAfterSeconds: retryAfter, status });
+// Seconds to wait, from a Retry-After header (seconds or HTTP date) or, for
+// Gemini, from google.rpc.RetryInfo in the error body ("36s" or {seconds}).
+export function retryAfterSecondsOf(header, json) {
+  if (header) {
+    const n = Number(header);
+    if (Number.isFinite(n) && n >= 0) return n;
+    const at = Date.parse(header);
+    if (Number.isFinite(at)) return Math.max(0, Math.ceil((at - Date.now()) / 1000));
+  }
+  const info = (json?.error?.details ?? []).find((d) => /RetryInfo$/.test(d?.['@type'] ?? ''));
+  const d = info?.retryDelay;
+  if (typeof d === 'string') { const m = d.match(/^(\d+(?:\.\d+)?)s$/); if (m) return Math.ceil(Number(m[1])); }
+  if (d && typeof d === 'object' && Number.isFinite(Number(d.seconds))) return Number(d.seconds) + (d.nanos ? 1 : 0);
+  return null;
+}
+
+// Which quota was hit (Gemini google.rpc.QuotaFailure), so the user learns
+// whether waiting a minute helps or the day's allowance is gone.
+export function quotaOf(json) {
+  const fail = (json?.error?.details ?? []).find((d) => /QuotaFailure$/.test(d?.['@type'] ?? ''));
+  const v = fail?.violations?.[0];
+  if (!v) return null;
+  const text = `${v.quotaId ?? ''} ${v.quotaMetric ?? ''}`;
+  const value = Number(v.quotaValue);
+  return { id: String(v.quotaId ?? '').slice(0, 120), value: Number.isFinite(value) ? value : null,
+    perMinute: /perminute|per_minute/i.test(text), perDay: /perday|per_day|daily/i.test(text), freeTier: /free[_-]?tier/i.test(text),
+    model: typeof v.quotaDimensions?.model === 'string' ? v.quotaDimensions.model.slice(0, 80) : null,
+    tokens: /token/i.test(text) };
+}
+
+function describeQuota(q) {
+  if (!q) return '';
+  const unit = q.tokens ? 'tokens' : 'requests';
+  const window = q.perDay ? ' per day' : q.perMinute ? ' per minute' : '';
+  return `${q.freeTier ? 'free tier ' : ''}limit${q.value != null ? ` of ${q.value} ${unit}` : ''}${window}${q.model ? ` for ${q.model}` : ''}`;
+}
+
+function classifyHttp(status, message, retryAfter, quota = null) {
+  if (status === 429) {
+    // Say which quota (if the provider did) and when to retry; drop the provider's boilerplate and links.
+    const detail = quota ? describeQuota(quota) : message.replace(/https?:\/\/\S+/g, '').replace(/For more information.*$/i, '').trim().slice(0, 160);
+    const when = retryAfter != null && !quota?.perDay ? ` (retry in ${retryAfter} s)` : '';
+    return new LlmError('RATE_LIMITED', `LLM provider rate limited the request${detail ? `: ${detail}` : ''}${when}`, { retryAfterSeconds: retryAfter, status, quota });
+  }
   if (status === 401 || status === 403 || /api key not valid|invalid api key|invalid x-api-key|incorrect api key|authentication_error/i.test(message)) {
     return new LlmError('AUTH_ERROR', 'The provider rejected this API key (or the project lacks access to the model).', { status });
   }
@@ -78,9 +127,9 @@ async function providerFetch(provider, path, { apiKey, body, method = 'POST', si
     let text = '';
     try { text = (await res.text()).slice(0, 2000); } catch { /* ignore */ }
     let message = text;
-    try { const j = JSON.parse(text); message = j.error?.message ?? j.message ?? text; } catch { /* plain text */ }
-    const ra = Number(res.headers.get('retry-after'));
-    throw classifyHttp(res.status, scrub(message, apiKey), Number.isFinite(ra) ? ra : null);
+    let json = null;
+    try { json = JSON.parse(text); message = json.error?.message ?? json.message ?? text; } catch { /* plain text */ }
+    throw classifyHttp(res.status, scrub(message, apiKey), retryAfterSecondsOf(res.headers.get('retry-after'), json), quotaOf(json));
   }
   return res;
 }
@@ -131,8 +180,25 @@ export async function* readSse(res, { idleMs = 25_000 } = {}) {
   }
 }
 
-// Bounded retry for transient provider failures; respects Retry-After.
-async function withRetry(fn, { signal, maxAttempts = 3 }) {
+// How long to wait before retrying a transient failure, or null to give up.
+// Per-minute rate limits (the common free-tier case) are waited out for up to
+// about a minute, using the provider's own hint when it gives one. A daily
+// quota or a hint beyond a minute is not worth waiting for inside a run: the
+// next scheduled check retries. Other failures use short exponential backoff.
+const RATE_LIMIT_MAX_WAIT_MS = 65_000;
+const RATE_LIMIT_FALLBACK_WAITS_MS = [5_000, 15_000, 30_000];
+export function retryDelayMs(e, attempt) {
+  if (e.code === 'RATE_LIMITED') {
+    if (e.quota?.perDay) return null;
+    const ms = e.retryAfterSeconds != null ? (e.retryAfterSeconds + 1) * 1000 : (RATE_LIMIT_FALLBACK_WAITS_MS[attempt - 1] ?? RATE_LIMIT_FALLBACK_WAITS_MS.at(-1));
+    return ms > RATE_LIMIT_MAX_WAIT_MS ? null : ms;
+  }
+  return Math.min((e.retryAfterSeconds ?? 2 ** attempt) * 1000, 20_000);
+}
+
+// Bounded retry for transient provider failures; respects the provider's retry hints.
+async function withRetry(fn, { signal, maxAttempts = 3, maxRateLimitAttempts = 4 }) {
+  let waitedMs = 0;
   for (let attempt = 1; ; attempt++) {
     try {
       return await fn();
@@ -144,8 +210,14 @@ async function withRetry(fn, { signal, maxAttempts = 3 }) {
       // reply that broke mid-stream is retried only for an explicit overload.
       const transient = e.code === 'RATE_LIMITED' || (e.code === 'TIMEOUT' && !e.midStream)
         || (e.code === 'PROVIDER_ERROR' && (e.midStream ? e.status === 529 : !e.status || e.status >= 500));
-      if (!transient || attempt >= maxAttempts || signal?.aborted) throw e;
-      await sleep(Math.min((e.retryAfterSeconds ?? 2 ** attempt) * 1000, 20_000));
+      const limit = e.code === 'RATE_LIMITED' ? maxRateLimitAttempts : maxAttempts;
+      const delay = transient ? retryDelayMs(e, attempt) : null;
+      if (delay == null || attempt >= limit || signal?.aborted) {
+        if (e.code === 'RATE_LIMITED' && attempt > 1) e.message += ` [still limited after ${attempt} attempts and ${Math.round(waitedMs / 1000)} s of waiting]`;
+        throw e;
+      }
+      try { await sleep(delay, signal); } catch { throw e; } // aborted while waiting: report the provider error, not the abort
+      waitedMs += delay;
     }
   }
 }
