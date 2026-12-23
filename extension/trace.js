@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const pretty = (v) => el('pre', { text: typeof v === 'string' ? v : JSON.stringify(v, null, 2) });
-const LABEL = { ingest: 'Source prefetch', session_start: 'Agent session start', llm_request: 'LLM request', llm_response: 'LLM response', llm_error: 'LLM error',
+const LABEL = { ingest: 'Source prefetch', session_start: 'Agent session start', llm_request: 'LLM request', llm_response: 'LLM response', llm_error: 'LLM error', llm_fallback: 'Switched to fallback model',
   tool_call: 'Tool call', tool_result: 'Tool result', decision_summary: 'Decision summary', run_summary: 'Run result' };
 
 function headline(e) {
@@ -43,7 +43,7 @@ function renderEvent(e) {
 async function load(runId) {
   const { data } = await csaApi(`/api/runs/${encodeURIComponent(runId)}`);
   const r = data.run;
-  const links = (r.coverage?.sources ?? []).filter((s) => s.status !== 'healthy');
+  const links = (r.coverage?.sources ?? []).filter((s) => !['healthy', 'disabled'].includes(s.status));
   $('summary').replaceChildren(el('p', { class: r.status === 'completed' ? 'ok' : r.status === 'running' ? 'info' : 'warn', text: `${r.status.toUpperCase()} · ${r.trigger} · ${r.mode} · ${fmtTime(r.startedAt)} · LLM calls ${r.llmCalls} · tokens ${r.usage?.total_tokens ?? 0}` }),
     el('p', { text: r.summary ?? r.error ?? '' }),
     ...links.map((s) => el('p', { class: 'small warn', text: `Degraded: ${s.sourceId} (${s.status}) ${s.error ?? ''}` })));
@@ -61,6 +61,6 @@ async function init() {
     $('summary').replaceChildren(el('p', { class: 'bad', text: err.message }));
   }
 }
-$('runs').addEventListener('change', (e) => load(e.target.value));
+$('runs').addEventListener('change', (e) => load(e.target.value).catch((err) => $('summary').replaceChildren(el('p', { class: 'bad', text: err.message }))));
 $('reload').addEventListener('click', init);
 init();

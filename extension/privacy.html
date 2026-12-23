@@ -1,0 +1,48 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Privacy &amp; data use — Cyber Radar</title><link rel="stylesheet" href="styles.css"></head>
+<body class="page">
+  <header class="topbar"><img src="icons/icon48.png" alt="" width="36" height="36"><div class="grow"><h1>Privacy &amp; data use</h1><div class="muted">Cyber Radar — Security Intelligence Agent</div></div></header>
+
+  <section class="card">
+    <h2>In short</h2>
+    <ul>
+      <li>The developer collects <strong>no data</strong>: there is no account, analytics, telemetry or developer server.</li>
+      <li>The extension does <strong>not</strong> read your browsing history, page content, cookies or other sites' data. It has no content scripts.</li>
+      <li>In Live mode, public security advisories and the agent's working notes are sent to the AI provider <strong>you</strong> choose (Google Gemini, Anthropic Claude or OpenAI), using <strong>your</strong> API key. That provider's privacy terms apply to those requests.</li>
+    </ul>
+  </section>
+
+  <section class="card">
+    <h2>What is sent, and where</h2>
+    <dl class="facts">
+      <dt>Official security sources</dt>
+      <dd>The extension downloads public advisories directly from the sites listed in its permissions (for example cisa.gov, nvd.nist.gov, ic3.gov, consumer.ftc.gov, support.apple.com, api.github.com). These requests carry no cookies and no personal data.</dd>
+      <dt>Your AI provider (Live mode only)</dt>
+      <dd>Each check sends the provider: fixed instructions, short summaries of public advisories (titles, dates, affected products, official mitigation text) and the results of the extension's own checks. No personal data, browsing data or device information is included. Requests go only to the API address of the provider you configured: generativelanguage.googleapis.com, api.anthropic.com or api.openai.com.</dd>
+      <dt>Demo mode</dt>
+      <dd>Uses fictional advisories and a simulated AI built into the extension. Nothing is sent anywhere.</dd>
+    </dl>
+  </section>
+
+  <section class="card">
+    <h2>Your API key</h2>
+    <ul>
+      <li>It is entered on the Settings page, checked by listing the provider's models (which costs nothing), then encrypted with AES-256-GCM and stored in this browser profile only.</li>
+      <li>By default the encryption key is a non-exportable key created in your browser. You can instead require a passphrase. The passphrase is never stored, and unlocked keys are held only in memory until the browser closes.</li>
+      <li>The key is never synced to your Google account, written to logs or traces, shown again (only its last four characters are displayed), or sent anywhere except the provider it belongs to.</li>
+      <li>Usage is billed by your provider to your account. A dedicated key with a spending limit is recommended.</li>
+    </ul>
+  </section>
+
+  <section class="card">
+    <h2>What is stored on your device</h2>
+    <p>Advisory records, alert history, run traces (redacted), settings and the encrypted keys, in the extension's local storage. Traces are kept for up to 20 runs or 30 days, and raw advisory records for 45 days. Nothing is stored on a server.</p>
+    <p><strong>Deleting your data:</strong> remove a key with <em>Remove key</em> in Settings, which also revokes the extension's access to that provider. Uninstalling the extension deletes all of its local data.</p>
+  </section>
+
+  <section class="card">
+    <h2>Limits</h2>
+    <p>Cyber Radar covers only the official sources it lists, runs only while Chrome is open and the computer is awake, and does not scan your devices or detect breaches. An alert means an official source reported a critical, actionable risk relevant to the products you selected, not that you were affected.</p>
+  </section>
+  <p class="disclaimer">Questions or problems: open an issue at github.com/swatibansal/cyber-radar-ai-agent.</p>
+</body></html>

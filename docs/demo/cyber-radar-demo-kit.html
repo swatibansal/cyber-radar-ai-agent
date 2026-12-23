@@ -1,0 +1,453 @@
+<title>Cyber Radar Demo Kit</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Source+Sans+3:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+  /* Layout: a two-mode page. "Script" is a readable production document (shot list, narration, SEO pack);
+     "Slides" is a 16:9 stage sized in container units so it scales to full screen for recording. */
+  :root {
+    --paper: #f3f5f8;        /* cool, blue-biased neutral: the extension's own grey */
+    --panel: #ffffff;
+    --ink: #16202c;
+    --ink-2: #4e5a68;
+    --rule: #d8dee6;
+    --signal: #b01e2d;       /* the extension's crimson accent */
+    --signal-soft: #f7e3e5;
+    --radar: #1f5fa8;        /* the extension's info blue, used for links and the sweep */
+    --ok: #1e7b3c;
+    --stage-bg: #0f1722;     /* slides are dark in both themes: they are recorded, not read */
+    --stage-ink: #eef2f7;
+    --stage-muted: #9aa7b8;
+    --stage-rule: #2a3645;
+    --display: "Barlow Semi Condensed", "Arial Narrow", system-ui, sans-serif;
+    --body: "Source Sans 3", "Segoe UI", system-ui, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --paper: #141a22; --panel: #1b222c; --ink: #e7ebf1; --ink-2: #a5afbd; --rule: #2d3743;
+      --signal: #ef7f8a; --signal-soft: #3a1f24; --radar: #8ab4f8; --ok: #81c995;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --paper: #141a22; --panel: #1b222c; --ink: #e7ebf1; --ink-2: #a5afbd; --rule: #2d3743;
+    --signal: #ef7f8a; --signal-soft: #3a1f24; --radar: #8ab4f8; --ok: #81c995;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 17px/1.55 var(--body); }
+  .wrap { max-width: 1040px; margin: 0 auto; padding-block: 20px 56px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; line-height: 1.1; }
+  h1 { font-size: 34px; font-weight: 700; }
+  h2 { font-size: 24px; font-weight: 600; margin-block: 36px 10px; }
+  h3 { font-size: 19px; font-weight: 600; margin-block: 18px 6px; }
+  p, li { max-width: 68ch; }
+  a { color: var(--radar); }
+  code, .mono { font-family: var(--mono); font-size: 0.92em; }
+  .eyebrow { font-family: var(--display); font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--signal); font-weight: 600; }
+  .muted { color: var(--ink-2); }
+
+  /* header + mode switch */
+  .top { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; border-bottom: 1px solid var(--rule); padding-bottom: 14px; }
+  .top .grow { flex: 1; min-width: 220px; }
+  .modes { display: flex; gap: 6px; }
+  .modes button { font: 600 15px var(--display); letter-spacing: .02em; padding: 8px 16px; border-radius: 999px; border: 1px solid var(--rule);
+    background: var(--panel); color: var(--ink); cursor: pointer; }
+  .modes button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+  button:focus-visible, a:focus-visible, [tabindex]:focus-visible { outline: 3px solid var(--radar); outline-offset: 2px; }
+
+  /* script tables */
+  table { border-collapse: collapse; width: 100%; font-size: 15.5px; }
+  .tablewrap { overflow-x: auto; border: 1px solid var(--rule); border-radius: 8px; background: var(--panel); }
+  th, td { text-align: left; vertical-align: top; padding: 10px 12px; border-bottom: 1px solid var(--rule); }
+  th { font-family: var(--display); font-weight: 600; letter-spacing: .03em; font-size: 13.5px; text-transform: uppercase; color: var(--ink-2); }
+  tr:last-child td { border-bottom: 0; }
+  td.t { font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--ink-2); }
+  td .say { display: block; }
+  .kind { display: inline-block; font: 600 12px var(--display); letter-spacing: .05em; text-transform: uppercase; padding: 2px 8px; border-radius: 4px; }
+  .kind.deck { background: var(--signal-soft); color: var(--signal); }
+  .kind.screen { background: var(--rule); color: var(--ink); }
+
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 720px) { .grid2 { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; padding: 14px 16px; }
+  .card h3 { margin-top: 0; }
+  .copy { white-space: pre-wrap; font: 15px/1.5 var(--body); background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; padding: 12px 14px; margin: 0; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tags span { font-family: var(--mono); font-size: 13px; padding: 3px 8px; border-radius: 4px; background: var(--rule); }
+  .checklist li { margin-block: 4px; }
+
+  /* ---------- the stage ---------- */
+  .stagewrap { display: grid; gap: 12px; }
+  .stage { container-type: inline-size; aspect-ratio: 16 / 9; width: 100%; max-width: 100%; background: var(--stage-bg); color: var(--stage-ink);
+    border-radius: 10px; overflow: hidden; position: relative; font-family: var(--body); }
+  .stage:fullscreen { border-radius: 0; width: 100vw; height: 100vh; aspect-ratio: auto; }
+  .slide { position: absolute; inset: 0; display: none; padding: 6cqw 7cqw; flex-direction: column; justify-content: center; gap: 2.2cqw; }
+  .slide.on { display: flex; }
+  .slide .eyebrow { font-size: 1.5cqw; color: #f09aa3; }
+  .slide h2 { font-size: 5.2cqw; font-weight: 700; margin: 0; color: var(--stage-ink); line-height: 1.02; max-width: 80cqw; }
+  .slide h2.xl { font-size: 7.4cqw; }
+  .slide p { font-size: 2.3cqw; line-height: 1.4; color: var(--stage-ink); max-width: 72cqw; margin: 0; }
+  .slide p.sub { color: var(--stage-muted); }
+  .slide ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 1.1cqw; font-size: 2.2cqw; line-height: 1.35; max-width: 80cqw; }
+  .slide li { padding-left: 2.6cqw; position: relative; }
+  .slide li::before { content: ""; position: absolute; left: 0; top: 1cqw; width: 1.2cqw; height: 1.2cqw; background: var(--signal); border-radius: 2px; }
+  .slide .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 3cqw; width: 100%; }
+  .slide .mono { font-family: var(--mono); color: #c9d4e3; }
+  .slide .pill { display: inline-block; font: 600 1.6cqw var(--display); letter-spacing: .06em; text-transform: uppercase; padding: .4cqw 1.2cqw;
+    border-radius: 999px; border: 1px solid var(--stage-rule); color: var(--stage-muted); }
+  .slide .pill.hot { border-color: var(--signal); color: #f09aa3; }
+  .slide .foot { position: absolute; left: 7cqw; right: 7cqw; bottom: 3.2cqw; display: flex; justify-content: space-between; font-size: 1.5cqw; color: var(--stage-muted); font-family: var(--display); letter-spacing: .05em; text-transform: uppercase; }
+  .slide .small { font-size: 1.7cqw; color: var(--stage-muted); }
+  .slide table { width: 100%; font-size: 1.7cqw; border-collapse: collapse; }
+  .slide th, .slide td { border-bottom: 1px solid var(--stage-rule); padding: .7cqw .6cqw; text-align: left; vertical-align: top; color: var(--stage-ink); }
+  .slide th { font-family: var(--display); font-weight: 600; letter-spacing: .05em; text-transform: uppercase; font-size: 1.5cqw; color: var(--stage-muted); }
+  .slide .flow { display: flex; align-items: center; gap: 1.6cqw; flex-wrap: wrap; font-family: var(--mono); font-size: 1.9cqw; }
+  .slide .flow span { border: 1px solid var(--stage-rule); border-radius: .6cqw; padding: .9cqw 1.4cqw; }
+  .slide .flow em { font-style: normal; color: var(--stage-muted); }
+  .slide .flow span.gate { border-color: var(--signal); }
+  .slide .hist { font-family: var(--mono); font-size: 1.75cqw; line-height: 1.5; color: #c9d4e3; border-left: .35cqw solid var(--signal); padding-left: 1.6cqw; }
+  .slide .hist b { color: var(--stage-ink); font-weight: 500; }
+  .slide .note { font-size: 1.9cqw; color: var(--stage-ink); background: #1a2432; border: 1px solid var(--stage-rule); border-radius: .8cqw; padding: 1.6cqw 2cqw; max-width: 70cqw; }
+  .slide .note.warn { border-color: #e2b457; }
+  /* radar motif on the title and outro slides */
+  .radar { position: absolute; right: -6cqw; top: 50%; transform: translateY(-50%); width: 44cqw; height: 44cqw; opacity: .9; }
+  .radar circle, .radar line { stroke: var(--stage-rule); fill: none; stroke-width: .25; }
+  .radar .sweep { fill: url(#sweep); transform-origin: 50px 50px; animation: sweep 6s linear infinite; }
+  .radar .blip { fill: var(--signal); }
+  @keyframes sweep { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .radar .sweep { animation: none; } }
+
+  .controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .controls button { font: 600 15px var(--display); padding: 8px 14px; border-radius: 6px; border: 1px solid var(--rule); background: var(--panel); color: var(--ink); cursor: pointer; }
+  .controls .counter { font-family: var(--mono); font-variant-numeric: tabular-nums; color: var(--ink-2); }
+  .controls .hint { color: var(--ink-2); font-size: 14.5px; }
+  .thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .thumbs button { text-align: left; font: 500 14px var(--body); padding: 8px 10px; border-radius: 6px; border: 1px solid var(--rule); background: var(--panel); color: var(--ink); cursor: pointer; }
+  .thumbs button[aria-current="true"] { border-color: var(--signal); box-shadow: inset 3px 0 0 var(--signal); }
+  .thumbs .n { font-family: var(--mono); color: var(--ink-2); margin-right: 6px; }
+  [hidden] { display: none !important; }
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <div class="grow">
+      <div class="eyebrow">Demo recording kit</div>
+      <h1>Cyber Radar</h1>
+      <p class="muted" style="margin:4px 0 0">Everything for a 5-minute product video: the slides to record, the shot-by-shot script, and the YouTube listing.</p>
+    </div>
+    <div class="modes" role="tablist" aria-label="View">
+      <button id="modeScript" role="tab" aria-pressed="true" aria-controls="script">Script</button>
+      <button id="modeSlides" role="tab" aria-pressed="false" aria-controls="slides">Slides</button>
+    </div>
+  </header>
+
+  <!-- ============================ SCRIPT ============================ -->
+  <section id="script">
+    <h2>How to record</h2>
+    <div class="grid2">
+      <div class="card">
+        <h3>Setup (10 minutes)</h3>
+        <ul class="checklist">
+          <li>Chrome window at 1920×1080, 100% zoom, light theme. Hide bookmarks bar and other extensions (pin only Cyber Radar).</li>
+          <li>Load the extension fresh: <code>chrome://extensions</code> → Remove → Load unpacked. The welcome tab opens; you'll record from there.</li>
+          <li>Settings → Automatic checks → <strong>Start test mode</strong> a few minutes <em>before</em> recording, so the schedule log has entries to show.</li>
+          <li>Prepare a Gemini key with a spending limit. Keep it in a password manager; paste it on camera (the field is masked and clears itself).</li>
+          <li>Open this page's <strong>Slides</strong> view in a second Chrome window, press <kbd>F</kbd> for full screen. Switch windows with ⌘-` between shots.</li>
+          <li>Record with QuickTime (File → New Screen Recording, microphone on) or OBS at 1080p/30. Record in one take per shot; join in iMovie/CapCut.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Ground rules for the video</h3>
+        <ul class="checklist">
+          <li>Say "demo", not "fake": the demo alerts are labelled <code>[DEMO]</code> and use the fictional <code>CVE-2099-12345</code>.</li>
+          <li>Never show a run that claims an alert you didn't verify on screen. Read the alert's Official sources list aloud when you open it.</li>
+          <li>State the limits once, plainly (slide 9): runs only while Chrome is open; covers the listed sources; not antivirus.</li>
+          <li>Don't read the slides word for word. The narration below is written to be spoken; the slides carry the keywords.</li>
+          <li>If a live run shows "incomplete" because a source is slow, keep it. That honesty is the point; say so.</li>
+        </ul>
+      </div>
+    </div>
+
+    <h2>Shot list and narration <span class="muted" style="font-family:var(--body);font-size:16px;font-weight:400">· target 5:00 · 10 shots</span></h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th style="width:70px">Time</th><th style="width:110px">Shot</th><th>On screen</th><th>Say</th></tr></thead>
+        <tbody>
+          <tr><td class="t">0:00</td><td><span class="kind deck">Slide 1</span></td>
+            <td>Title slide. Hold 4 s before speaking.</td>
+            <td><span class="say">Every week there are hundreds of security advisories. Maybe two of them matter to you. Cyber Radar is a Chrome extension that reads the official sources and notifies you only when something is new, verified, and critical. It uses an AI model with your own API key, and there's no server behind it.</span></td></tr>
+          <tr><td class="t">0:20</td><td><span class="kind deck">Slide 2</span></td>
+            <td>"The problem" slide.</td>
+            <td><span class="say">Most alert feeds fail in one of two ways. They send everything, so you stop reading. Or they send a score, like CVSS 9.8, which says nothing about whether you can act. Cyber Radar asks three questions: is this confirmed by an official source, does it affect products like mine, and is there a concrete action I can take today?</span></td></tr>
+          <tr><td class="t">0:45</td><td><span class="kind screen">Screen</span></td>
+            <td>Welcome tab, then click the toolbar icon. Popup in Demo mode. Click <strong>Run check now</strong>. Wait for the Chrome notification; let it sit on screen 2 s. Click it.</td>
+            <td><span class="say">It installs in Demo mode, so you can see what an alert looks like before adding a key. I'll run a check. It fetches advisories, verifies them, checks history, and… there it is: one notification, clearly marked demo, with the product, the score, and the action. Clicking it opens the alert page with the evidence and the official source links. Nothing else is ever opened from a notification.</span></td></tr>
+          <tr><td class="t">1:25</td><td><span class="kind screen">Screen</span></td>
+            <td>Open <strong>Execution trace</strong>. Expand "LLM request" at step 3 and show the messages array growing. Expand a tool result.</td>
+            <td><span class="say">This is my favourite part. Every run has a full execution trace. You can see each call to the model, the tools it asked for, and the exact result it got back. Notice the message history grows each step: 2, 4, 6, 8, 10 messages. The model never acts on something it didn't see. Your API key never appears here; anything sensitive is redacted before it's stored.</span></td></tr>
+          <tr><td class="t">2:05</td><td><span class="kind deck">Slide 3 → 4</span></td>
+            <td>"How a check runs" flow, then "Who decides" policy table.</td>
+            <td><span class="say">Under the hood it's a small agent loop with four tools. The model chooses the order, but it can't invent anything: the tools only return evidence the extension fetched itself. And the decision to notify is not the model's. A fixed policy checks the evidence: confirmed exploitation, or an urgent vendor patch, or a confirmed campaign, like SIM-swap fraud from the FBI. No CVSS needed for those. If evidence is missing, it goes to a review queue instead of your notifications.</span></td></tr>
+          <tr><td class="t">2:40</td><td><span class="kind screen">Screen</span></td>
+            <td>Settings. Select <strong>Live</strong>. Paste the Gemini key, click <strong>Verify &amp; save key</strong>. Accept Chrome's permission prompt. Show the model list, keep the default.</td>
+            <td><span class="say">To monitor real sources, switch to Live and add a key: Gemini, Claude, or OpenAI. Chrome asks for permission to reach that one provider, and only that one. The key is verified by listing the models, which is free, and a sensible default model is picked. It's stored encrypted on this device, and only the last four characters are ever shown again.</span></td></tr>
+          <tr><td class="t">3:20</td><td><span class="kind deck">Slide 5</span></td>
+            <td>"Your key stays yours" slide.</td>
+            <td><span class="say">Three things about your key. One, it's encrypted with AES-256 using a key that can't be exported from your browser profile; or, if you prefer, with a passphrase that's never stored. Two, it goes only to the provider's API, never to me, never to a sync server. Three, you pay the provider directly, so a check costs a fraction of a cent on a small model. Use a key with a spending limit.</span></td></tr>
+          <tr><td class="t">3:45</td><td><span class="kind screen">Screen</span></td>
+            <td>Popup: <strong>Run check now</strong> in Live mode. While it runs, open <strong>Alerts &amp; review</strong>. Return to the popup for the result and the coverage line (e.g. "14/14 enabled sources healthy").</td>
+            <td><span class="say">A live check reads fourteen official sources: CISA, NVD, FBI, FTC, SEC, Treasury, Apple, Chrome, Android, Microsoft, AWS, GitHub and NIST. The popup tells you which were healthy. On most days the honest result is "no new verified critical alerts", and the extension says exactly that. If a source was down, it says "check incomplete" instead of pretending everything is fine.</span></td></tr>
+          <tr><td class="t">4:20</td><td><span class="kind deck">Slide 6 → 9</span></td>
+            <td>Sources slide, schedule slide, privacy slide, limits slide. About 8 s each.</td>
+            <td><span class="say">It checks every four hours by default, with a test mode that fires every minute so you can verify the scheduler works. Privacy is simple: no account, no analytics, no server; advisory text goes to the AI provider you chose, and nothing else leaves your machine. And the limits: it runs only while Chrome is open, it covers the sources listed, and it's not antivirus. It tells you when an official source says to act.</span></td></tr>
+          <tr><td class="t">4:50</td><td><span class="kind deck">Slide 10</span></td>
+            <td>Outro with the repository address. Hold 5 s.</td>
+            <td><span class="say">Cyber Radar is open source under the MIT licence. The link is in the description, along with the install steps. If you try it, tell me which sources you'd add next.</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2>YouTube listing (SEO)</h2>
+    <div class="grid2">
+      <div class="card">
+        <h3>Title (pick one, ≤ 60 characters)</h3>
+        <ul>
+          <li><strong>Cyber Radar: AI Security Alerts in Chrome, Your Own API Key</strong></li>
+          <li>Chrome Extension That Only Alerts on Verified Critical CVEs</li>
+          <li>I Built an AI Agent That Watches CISA KEV for Me (BYOK, No Server)</li>
+        </ul>
+        <h3>Thumbnail text</h3>
+        <p><strong>ONLY WHAT MATTERS</strong> over a Chrome notification, with "14 official sources · your own key" as the small line. Use the extension's red (#b01e2d) on white; avoid stock hacker imagery.</p>
+      </div>
+      <div class="card">
+        <h3>Chapters (paste into the description)</h3>
+        <pre class="copy">0:00 Why most security alerts fail
+0:45 Demo mode: first alert in 30 seconds
+1:25 The execution trace: every AI call, every tool
+2:05 How a check runs and who decides
+2:40 Going live: add your Gemini, Claude or OpenAI key
+3:20 How your API key is protected
+3:45 A live check across 14 official sources
+4:20 Schedule, privacy and limits
+4:50 Get the code</pre>
+      </div>
+    </div>
+
+    <h3>Description</h3>
+    <pre class="copy">Cyber Radar is a free, open-source Chrome extension that monitors official cybersecurity sources and sends a Chrome notification only for a new, verified, actionable critical risk. It runs an AI agent inside the extension using your own API key (Google Gemini, Anthropic Claude or OpenAI). There is no server, no account and no tracking.
+
+What it watches: CISA Known Exploited Vulnerabilities (KEV), NIST NVD, CISA advisories, FBI IC3 public service announcements, FTC consumer alerts, SEC investor alerts, Treasury OFAC cyber sanctions, Apple security releases, Chrome releases, Android security bulletins, Microsoft MSRC, AWS security bulletins, the GitHub Advisory Database and NIST post-quantum cryptography updates.
+
+How it decides: a deterministic policy, not the model, approves each alert. It needs an official confirmation (active exploitation, an urgent vendor patch, or a confirmed campaign such as SIM-swap or account-takeover fraud), an affected product or audience you selected, and a concrete protective action. Everything else is recorded, never pushed.
+
+Your key: encrypted with AES-256-GCM in your browser profile (or protected by a passphrase), sent only to the provider you chose, never synced or logged. You pay your provider directly; a typical check uses a few thousand tokens.
+
+Install (Chrome 120+): download the release zip or clone the repo, open chrome://extensions, enable Developer mode, Load unpacked, select the extension folder. Starts in Demo mode.
+
+Code and docs: https://github.com/swatibansal/cyber-radar-ai-agent
+Privacy and data use: see the extension's Privacy page (what is sent where).
+
+Not a 24/7 service: checks run while Chrome is open. Not antivirus: it does not scan your devices.</pre>
+
+    <h3>Tags</h3>
+    <div class="tags">
+      <span>chrome extension</span><span>cybersecurity</span><span>security alerts</span><span>CISA KEV</span><span>CVE</span><span>NVD</span>
+      <span>AI agent</span><span>LLM agent</span><span>function calling</span><span>bring your own key</span><span>BYOK</span><span>Gemini API</span>
+      <span>Claude API</span><span>OpenAI API</span><span>Manifest V3</span><span>service worker</span><span>open source</span><span>threat intelligence</span>
+      <span>vulnerability management</span><span>phishing</span><span>SIM swap</span><span>ransomware</span><span>zero-day</span><span>privacy</span>
+    </div>
+
+    <h3>Pinned comment</h3>
+    <pre class="copy">Install steps, the privacy page and the source list are in the README: https://github.com/swatibansal/cyber-radar-ai-agent
+Which official source should I add next? NSA is registered but disabled because its site blocks automated access; joint NSA/CISA advisories still arrive via CISA.</pre>
+  </section>
+
+  <!-- ============================ SLIDES ============================ -->
+  <section id="slides" hidden>
+    <div class="stagewrap">
+      <div class="controls">
+        <button id="prev" aria-label="Previous slide">← Prev</button>
+        <button id="next" aria-label="Next slide">Next →</button>
+        <span class="counter" id="counter">1 / 10</span>
+        <button id="full">Full screen (F)</button>
+        <span class="hint">Arrow keys move. Record the stage in full screen; the controls are outside it.</span>
+      </div>
+
+      <div class="stage" id="stage" tabindex="0" aria-live="polite">
+
+        <!-- 1 -->
+        <div class="slide on">
+          <svg class="radar" viewBox="0 0 100 100" aria-hidden="true">
+            <defs><linearGradient id="sweep" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#b01e2d" stop-opacity="0"/><stop offset="1" stop-color="#b01e2d" stop-opacity=".55"/></linearGradient></defs>
+            <circle cx="50" cy="50" r="48"/><circle cx="50" cy="50" r="34"/><circle cx="50" cy="50" r="20"/>
+            <line x1="2" y1="50" x2="98" y2="50"/><line x1="50" y1="2" x2="50" y2="98"/>
+            <path class="sweep" d="M50 50 L98 50 A48 48 0 0 0 84 16 Z"/>
+            <circle class="blip" cx="68" cy="31" r="1.8"/><circle class="blip" cx="30" cy="62" r="1.3"/>
+          </svg>
+          <div class="eyebrow">Chrome extension · bring your own key</div>
+          <h2 class="xl">Cyber Radar</h2>
+          <p>Official security sources, read for you.<br>One notification, only when it's new, verified and critical.</p>
+          <div class="foot"><span>Gemini · Claude · OpenAI</span><span>No server · No account · MIT</span></div>
+        </div>
+
+        <!-- 2 -->
+        <div class="slide">
+          <div class="eyebrow">The problem</div>
+          <h2>Alert feeds send everything, or a number</h2>
+          <div class="cols">
+            <div><p class="sub">What you get</p><ul><li>Hundreds of advisories a week</li><li>A score such as <span class="mono">CVSS 9.8</span></li><li>No way to tell if you can act</li></ul></div>
+            <div><p class="sub">What Cyber Radar asks</p><ul><li>Is it <b>confirmed</b> by an official source?</li><li>Does it affect <b>products like mine</b>?</li><li>Is there a <b>concrete action</b> today?</li></ul></div>
+          </div>
+        </div>
+
+        <!-- 3 -->
+        <div class="slide">
+          <div class="eyebrow">How a check runs</div>
+          <h2>A small agent loop, four tools, full history</h2>
+          <div class="flow">
+            <span>fetch_security_advisories</span><em>→</em><span>verify_threat</span><em>→</em><span>check_alert_history</span><em>→</em><span class="gate">send_notification</span>
+          </div>
+          <div class="hist"><b>call 1</b> system, user<br><b>call 2</b> + assistant (tool call) + tool result<br><b>call 3</b> + assistant + tool result&nbsp;&nbsp;… every call resends the whole history<br><b>call 5</b> final answer: one alert queued, with evidence</div>
+          <p class="small">The model chooses the order. The tools return only evidence the extension fetched itself. Every step is in the execution trace.</p>
+        </div>
+
+        <!-- 4 -->
+        <div class="slide">
+          <div class="eyebrow">Who decides</div>
+          <h2>A fixed policy approves alerts, not the model</h2>
+          <table>
+            <thead><tr><th>Path</th><th>Needs</th><th>Example</th></tr></thead>
+            <tbody>
+              <tr><td class="mono">ACTIVE_EXPLOIT</td><td>CISA KEV or vendor confirms exploitation, urgent fix</td><td>Chrome zero-day</td></tr>
+              <tr><td class="mono">URGENT_VENDOR_PATCH</td><td>Vendor says critical and act now</td><td>Apple rapid security response</td></tr>
+              <tr><td class="mono">CONFIRMED_CAMPAIGN</td><td>Government confirms ongoing fraud, protective step stated</td><td>FBI SIM-swap warning (no CVSS)</td></tr>
+              <tr><td class="mono">CRYPTO_CRITICAL</td><td>Confirmed theft or wallet action</td><td>Exchange compromise notice</td></tr>
+            </tbody>
+          </table>
+          <p class="small">Missing or conflicting evidence → review queue. Routine patches, PQC news, duplicates → recorded, never pushed.</p>
+        </div>
+
+        <!-- 5 -->
+        <div class="slide">
+          <div class="eyebrow">Your key stays yours</div>
+          <h2>Encrypted on this device, sent to one place</h2>
+          <ul>
+            <li><b>AES-256-GCM</b> with a non-exportable browser key, or a <b>passphrase</b> (PBKDF2, 600,000 rounds) that is never stored</li>
+            <li>Sent only to <span class="mono">api.openai.com</span>, <span class="mono">api.anthropic.com</span> or <span class="mono">generativelanguage.googleapis.com</span>, with permission you grant per provider</li>
+            <li>Never synced, logged, traced or shown again: only the last four characters</li>
+            <li>You pay your provider directly. A typical check: a few thousand tokens</li>
+          </ul>
+        </div>
+
+        <!-- 6 -->
+        <div class="slide">
+          <div class="eyebrow">What it watches</div>
+          <h2>14 official sources, refreshed every check</h2>
+          <div class="cols">
+            <ul><li>CISA Known Exploited Vulnerabilities</li><li>NIST NVD (CVSS enrichment)</li><li>CISA advisories</li><li>FBI IC3 announcements</li><li>FTC consumer alerts</li><li>SEC investor alerts</li><li>Treasury OFAC cyber sanctions</li></ul>
+            <ul><li>Apple security releases</li><li>Chrome releases</li><li>Android security bulletins</li><li>Microsoft MSRC (+ CVRF)</li><li>AWS security bulletins</li><li>GitHub Advisory Database</li><li>NIST post-quantum cryptography</li></ul>
+          </div>
+          <p class="small">Each source reports healthy, stale, rate-limited or failed. A failed source makes the check "incomplete", never "all clear".</p>
+        </div>
+
+        <!-- 7 -->
+        <div class="slide">
+          <div class="eyebrow">Schedule</div>
+          <h2>Every 4 hours, and a way to prove it</h2>
+          <ul>
+            <li>Chrome alarm, default 240 minutes; choose 1 to 24 hours</li>
+            <li><b>Run check now</b> uses the same loop as the schedule</li>
+            <li><b>Test mode</b> fires every minute for 10 minutes and logs each firing with a link to its trace</li>
+            <li>Work left over is kept and resumed on the next check</li>
+          </ul>
+        </div>
+
+        <!-- 8 -->
+        <div class="slide">
+          <div class="eyebrow">Privacy</div>
+          <h2>No account. No analytics. No server.</h2>
+          <ul>
+            <li>Reads nothing from your browsing: no content scripts, no history, no cookies</li>
+            <li>Advisory text and the agent's notes go to the AI provider <b>you</b> chose</li>
+            <li>Everything else stays in this browser profile; uninstall deletes it</li>
+            <li>Demo mode sends nothing anywhere</li>
+          </ul>
+        </div>
+
+        <!-- 9 -->
+        <div class="slide">
+          <div class="eyebrow">Limits, stated plainly</div>
+          <h2>What it is not</h2>
+          <div class="note warn">Not a 24/7 service: checks run while Chrome is open and the computer is awake.<br><br>Not antivirus: it does not scan your devices or detect breaches.<br><br>An alert means an official source said to act, and it applies to products you selected. It does not mean you were affected.</div>
+        </div>
+
+        <!-- 10 -->
+        <div class="slide">
+          <svg class="radar" viewBox="0 0 100 100" aria-hidden="true">
+            <circle cx="50" cy="50" r="48"/><circle cx="50" cy="50" r="34"/><circle cx="50" cy="50" r="20"/>
+            <line x1="2" y1="50" x2="98" y2="50"/><line x1="50" y1="2" x2="50" y2="98"/>
+            <path class="sweep" d="M50 50 L98 50 A48 48 0 0 0 84 16 Z"/>
+          </svg>
+          <div class="eyebrow">Open source · MIT</div>
+          <h2>Try it in Demo mode first</h2>
+          <p class="mono">github.com/swatibansal/cyber-radar-ai-agent</p>
+          <p class="sub">Chrome 120+ · Load unpacked from the extension folder · Add your own key when ready</p>
+          <div class="foot"><span>Cyber Radar</span><span>Which source should be next?</span></div>
+        </div>
+      </div>
+
+      <div class="thumbs" id="thumbs" aria-label="Slides"></div>
+    </div>
+  </section>
+</div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const slides = [...document.querySelectorAll('.slide')];
+  let i = 0;
+  const titles = slides.map((s) => s.querySelector('h2').textContent);
+  function show(n) {
+    i = (n + slides.length) % slides.length;
+    slides.forEach((s, k) => s.classList.toggle('on', k === i));
+    $('counter').textContent = `${i + 1} / ${slides.length}`;
+    [...$('thumbs').children].forEach((b, k) => b.setAttribute('aria-current', k === i ? 'true' : 'false'));
+    try { localStorage.setItem('cr-demo-slide', String(i)); } catch { /* per-viewer convenience only */ }
+  }
+  titles.forEach((t, k) => {
+    const b = document.createElement('button');
+    b.innerHTML = `<span class="n">${String(k + 1).padStart(2, '0')}</span>`;
+    b.append(document.createTextNode(t));
+    b.addEventListener('click', () => show(k));
+    $('thumbs').append(b);
+  });
+  $('prev').addEventListener('click', () => show(i - 1));
+  $('next').addEventListener('click', () => show(i + 1));
+  $('full').addEventListener('click', () => $('stage').requestFullscreen?.());
+  document.addEventListener('keydown', (e) => {
+    if ($('slides').hidden || /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+    if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') { e.preventDefault(); show(i + 1); }
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); show(i - 1); }
+    else if (e.key === 'Home') show(0);
+    else if (e.key === 'End') show(slides.length - 1);
+    else if (e.key.toLowerCase() === 'f') $('stage').requestFullscreen?.();
+  });
+  function mode(which) {
+    const slidesOn = which === 'slides';
+    $('slides').hidden = !slidesOn;
+    $('script').hidden = slidesOn;
+    $('modeSlides').setAttribute('aria-pressed', String(slidesOn));
+    $('modeScript').setAttribute('aria-pressed', String(!slidesOn));
+    if (slidesOn) $('stage').focus({ preventScroll: true });
+    try { localStorage.setItem('cr-demo-mode', which); } catch { /* ignore */ }
+  }
+  $('modeScript').addEventListener('click', () => mode('script'));
+  $('modeSlides').addEventListener('click', () => mode('slides'));
+  let savedSlide = 0, savedMode = 'script';
+  try { savedSlide = Number(localStorage.getItem('cr-demo-slide')) || 0; savedMode = localStorage.getItem('cr-demo-mode') || 'script'; } catch { /* ignore */ }
+  show(savedSlide);
+  if (savedMode === 'slides') mode('slides');
+</script>
