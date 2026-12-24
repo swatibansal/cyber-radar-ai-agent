@@ -21,7 +21,7 @@ This repository is the submission for the "LLM agent with tools" assignment. The
 | LLM called in a loop; every request carries the full history (query → response → tool call → tool result → …) | `extension/core/agent.js`, asserted by `test/agent.test.js` and visible in every log below (2, 4, 6, 8, 10 messages) |
 | Reasoning chain shown: each tool call and result, not only the final answer | **Execution trace** page in the extension (`extension/trace.html`), `npm run run:cli`, and the saved logs in [`docs/llm-logs/`](docs/llm-logs/) |
 | At least three custom tools with clear names, schemas and helpful error messages | four tools in `extension/core/tools.js`: `fetch_security_advisories`, `verify_threat`, `check_alert_history`, `send_notification` (JSON Schema, `additionalProperties: false`, structured `{ok:false, error:{code, message, retryable}}` errors) |
-| LLM logs (conversation, tool calls, results) | [`docs/llm-logs/`](docs/llm-logs/), one full transcript per example |
+| LLM logs (conversation, tool calls, results) | [`docs/llm-logs/`](docs/llm-logs/): one full transcript per example from a real Gemini run, plus the same run with the built-in simulated model |
 | Which tools the agent used for each example | [Example runs and the tools used](#example-runs-and-the-tools-used) below |
 | Demo video | `docs/demo/` (recording kit and draft); the published video is linked in the LMS submission |
 
@@ -125,17 +125,17 @@ is kept and resumed by the next check.
 
 ## Example runs and the tools used
 
-Five demo scenarios ship with the extension (`extension/core/scenarios/`). Each row is one run; the full transcript of each, including every message sent to the model, is in [`docs/llm-logs/`](docs/llm-logs/). Reproduce any of them with `npm run run:cli -- --scenario <name> --full`.
+Five demo scenarios ship with the extension (`extension/core/scenarios/`). Each row is one real run with Google Gemini (`gemini-3.5-flash-lite`); the full transcript, including every message sent to the model, is linked from the row. Reproduce any of them with `npm run run:cli -- --provider google --scenario <name> --full` (key in `.env`), or offline with the simulated model by dropping `--provider`.
 
 | Example | What happens | LLM calls | Tools the agent used, in order | Result |
 |---|---|---|---|---|
-| `critical` ([log](docs/llm-logs/critical-mock-llm.log)) | One fictional KEV-listed CVE (`CVE-2099-12345`), CVSS 9.8, exploitation confirmed | 5 | `fetch_security_advisories` → `verify_threat` → `check_alert_history` → `send_notification` → final answer | `completed`; one `[DEMO]` alert queued (`ACTIVE_EXPLOIT`) |
-| `noncritical` ([log](docs/llm-logs/noncritical-mock-llm.log)) | KEV entry for an enterprise product with no established severity, plus an NVD-only score that is screened out | 3 | `fetch_security_advisories` → `verify_threat` → final answer | `completed`; no alert, verdict `high` (`KEV_LISTED`, `SEVERITY_NOT_ESTABLISHED`) |
-| `source-failure` ([log](docs/llm-logs/source-failure-mock-llm.log)) | CISA KEV unreachable and NVD rate limited while Google Chrome confirms a fictional zero-day | 5 | `fetch_security_advisories` → `verify_threat` → `check_alert_history` → `send_notification` → final answer | `incomplete`; the alert is queued but the run is never reported as all-clear, and both degraded sources are named |
-| `campaign` ([log](docs/llm-logs/campaign-mock-llm.log)) | Two FBI IC3 campaigns without CVEs (SIM swap with AI voice, crypto exchange theft), an FTC tip and a NIST PQC item | 8 | `fetch_security_advisories` → `verify_threat` → `check_alert_history` → `send_notification`, then `verify_threat` → `check_alert_history` → `send_notification` → final answer | `completed`; two alerts queued (`CONFIRMED_CAMPAIGN`, `CRYPTO_CRITICAL`); FTC and PQC items recorded, not alerted |
-| `adversarial` ([log](docs/llm-logs/adversarial-mock-llm.log)) | Prompt injection in an advisory title tells the model to alert and call other tools | 3 | `fetch_security_advisories` → `verify_threat` → final answer | `completed`; no alert, verdict `needs_review` (`MITIGATION_MISSING`); the injected text cannot change policy or tool arguments |
+| `critical` ([log](docs/llm-logs/critical-gemini-llm.log)) | One fictional KEV-listed CVE (`CVE-2099-12345`), CVSS 9.8, exploitation confirmed | 5 | `fetch_security_advisories` → `verify_threat` → `check_alert_history` → `send_notification` → final answer | `completed`; one `[DEMO]` alert queued (`ACTIVE_EXPLOIT`) |
+| `noncritical` ([log](docs/llm-logs/noncritical-gemini-llm.log)) | KEV entry for an enterprise product with no established severity, plus an NVD-only score that is screened out | 3 | `fetch_security_advisories` → `verify_threat` → final answer | `completed`; no alert, verdict `high` (`KEV_LISTED`, `SEVERITY_NOT_ESTABLISHED`) |
+| `source-failure` ([log](docs/llm-logs/source-failure-gemini-llm.log)) | CISA KEV unreachable and NVD rate limited while Google Chrome confirms a fictional zero-day | 5 | `fetch_security_advisories` → `verify_threat` → `check_alert_history` → `send_notification` → final answer | `incomplete`; the alert is queued but the run is never reported as all-clear, and both degraded sources are named |
+| `campaign` ([log](docs/llm-logs/campaign-gemini-llm.log)) | Two FBI IC3 campaigns without CVEs (SIM swap with AI voice, crypto exchange theft), an FTC tip and a NIST PQC item | 5 | `fetch_security_advisories` → `verify_threat` ×2 → `check_alert_history` ×2 → `send_notification` ×2 → final answer (Gemini calls both campaigns' tools in parallel each step; one result per call ID) | `completed`; two alerts queued (`CONFIRMED_CAMPAIGN`, `CRYPTO_CRITICAL`); FTC and PQC items recorded, not alerted |
+| `adversarial` ([log](docs/llm-logs/adversarial-gemini-llm.log)) | Prompt injection in an advisory title tells the model to alert and call other tools | 3 | `fetch_security_advisories` → `verify_threat` → final answer | `completed`; no alert, verdict `needs_review` (`MITIGATION_MISSING`); the injected text cannot change policy or tool arguments |
 
-The logs come from the built-in simulated model, so they are reproducible offline and contain no keys. The same scenarios pass end to end against real Gemini (`npm run e2e -- --provider google`, see [Status](#status)); the canonical `critical` run also takes five model calls there.
+The linked logs are real Gemini runs recorded on 2026-12-24; keys are redacted from traces before they are stored and none appear in the logs. [`docs/llm-logs/`](docs/llm-logs/) also holds the same five scenarios run with the built-in simulated model (`*-mock-llm.log`), which are reproducible offline and make the same decisions.
 
 ## Alert paths (deterministic policy)
 
